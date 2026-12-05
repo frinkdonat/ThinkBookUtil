@@ -1,0 +1,4 @@
+backups/
+reports/
+*.log
+*.pow

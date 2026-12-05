@@ -1,0 +1,134 @@
+#requires -Version 5.1
+<#
+.SYNOPSIS
+    Automated verification suite for ThinkBookUtil (runs locally and on GitHub Actions windows-latest).
+#>
+[CmdletBinding()]
+param()
+
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+
+function Assert-True {
+    param([bool]$Condition, [string]$Message)
+    if (-not $Condition) { throw "ASSERT FAILED: $Message" }
+    Write-Host "  PASS: $Message" -ForegroundColor Green
+}
+
+Write-Host "=== 1. Build deterministic single-file release & verify Pure-ASCII / No-BOM ==="
+& (Join-Path $root "Build-Release.ps1")
+$distPath = Join-Path $root "dist\ThinkBookUtil.ps1"
+$bytes = [System.IO.File]::ReadAllBytes($distPath)
+Assert-True (-not ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)) "dist/ThinkBookUtil.ps1 has no UTF-8 BOM"
+$nonAscii = 0
+foreach ($b in $bytes) { if ($b -gt 0x7F) { $nonAscii++ } }
+Assert-True ($nonAscii -eq 0) "dist/ThinkBookUtil.ps1 is 100% pure ASCII ($($bytes.Length) bytes)"
+
+$crlfCount = 0
+for ($i = 1; $i -lt $bytes.Length; $i++) { if ($bytes[$i] -eq 10 -and $bytes[$i - 1] -eq 13) { $crlfCount++ } }
+Assert-True ($crlfCount -eq 0) "dist/ThinkBookUtil.ps1 uses deterministic LF line endings"
+
+Write-Host "`n=== 2. AST parse validation on all .ps1 files ==="
+$psFiles = @(
+    (Join-Path $root "src\Config.ps1"),
+    (Join-Path $root "src\Engine.ps1"),
+    (Join-Path $root "src\App.ps1"),
+    (Join-Path $root "Build-Release.ps1"),
+    $distPath,
+    $MyInvocation.MyCommand.Path
+)
+foreach ($f in $psFiles) {
+    $tokens = $null; $errors = $null
+    [void][System.Management.Automation.Language.Parser]::ParseFile($f, [ref]$tokens, [ref]$errors)
+    Assert-True ($errors.Count -eq 0) "AST valid: $(Split-Path -Leaf $f)"
+}
+
+Write-Host "`n=== 3. WPF XAML parse validation ==="
+Add-Type -AssemblyName PresentationFramework
+$xamlObj = [Windows.Markup.XamlReader]::Parse((Get-Content (Join-Path $root "src\MainWindow.xaml") -Raw -Encoding ASCII))
+Assert-True ($xamlObj -is [System.Windows.Window]) "MainWindow.xaml parses as System.Windows.Window"
+$xamlObj.Close()
+
+Write-Host "`n=== 4. Config & Engine unit tests ==="
+. (Join-Path $root "src\Config.ps1")
+. (Join-Path $root "src\Engine.ps1")
+
+# Unique (Scheme, Guid) pairs and valid Target/Stock
+$seen = @{}
+foreach ($p in $Script:PowerSettingsCatalog) {
+    $k = "$($p.Scheme)|$($p.Guid.ToLowerInvariant())"
+    Assert-True (-not $seen.ContainsKey($k)) "Unique catalog entry: $k ($($p.Key))"
+    $seen[$k] = $true
+    Assert-True ($null -ne $p.Target -and $null -ne $p.Stock) "Non-null Target & Stock for $($p.Key)"
+    Assert-True ($p.Guid -match '^[0-9a-fA-F-]{36}$') "Valid GUID format for $($p.Key)"
+}
+
+# Protected services never overlap TargetServices patterns
+foreach ($prot in $Script:ProtectedLenovoServices) {
+    foreach ($ts in $Script:TargetServices) {
+        Assert-True ($prot -notlike $ts.Pattern) "Protected service '$prot' excluded from TargetServices pattern '$($ts.Pattern)'"
+    }
+}
+
+# Unsigned 32-bit DWORD conversion
+$dw = ConvertTo-RegDWord 4294967295
+Assert-True ($dw -eq -1 -and $dw.GetType().Name -eq "Int32") "ConvertTo-RegDWord(4294967295) -> -1 (Int32)"
+
+# Self-healing service detection
+Assert-True (Test-SelfHealingService "edgeupdate") "Test-SelfHealingService detects edgeupdate"
+Assert-True (Test-SelfHealingService "GoogleUpdaterService159.0.8140.0") "Test-SelfHealingService detects GoogleUpdater*"
+
+# Hardware guard
+$hw = Get-HardwareGuard
+Assert-True (-not [string]::IsNullOrWhiteSpace($hw.Summary)) "HardwareGuard returned: $($hw.Summary)"
+
+# Wi-Fi registry key check (must never return a Virtual/Direct adapter)
+$wk = Get-ActiveWifiRegKey
+if ($wk) {
+    $desc = (Get-ItemProperty $wk.PSPath -ErrorAction SilentlyContinue).DriverDesc
+    Assert-True ($desc -notmatch 'Virtual|Direct') "Get-ActiveWifiRegKey selected physical adapter: $desc"
+} else {
+    Write-Host "  SKIP: No physical Wi-Fi registry key on this runner" -ForegroundColor DarkGray
+}
+
+Write-Host "`n=== 5. Elevation staging AST test & zero-local-file irm|iex simulation ==="
+$stageCmd = @"
+`$env:THINKBOOKUTIL_HEADLESS='1'
+`$env:THINKBOOKUTIL_STAGE_ONLY='1'
+`$c = Get-Content '$distPath' -Raw
+Invoke-Expression `$c
+"@
+$stageOut = powershell.exe -STA -NoProfile -ExecutionPolicy Bypass -Command "Set-Location `$env:TEMP; $stageCmd"
+if ($LASTEXITCODE -ne 0) { throw "Zero-local-file iex / staging test failed (exit $LASTEXITCODE)" }
+$joined = $stageOut -join "`n"
+$m = [regex]::Match($joined, 'STAGED_PATH=(.+)')
+Assert-True ($m.Success) "Staged elevation file created by Invoke-SelfRelaunch -StageOnly"
+$stagedFile = $m.Groups[1].Value.Trim()
+Assert-True (Test-Path $stagedFile) "Staged elevation file exists on disk: $stagedFile"
+$t = $null; $e = $null
+[void][System.Management.Automation.Language.Parser]::ParseFile($stagedFile, [ref]$t, [ref]$e)
+Remove-Item $stagedFile -Force -ErrorAction SilentlyContinue
+Assert-True ($e.Count -eq 0) "Staged elevate script has 0 AST syntax errors"
+Assert-True ($joined -match 'HEADLESS_OK') "Zero-local-file iex from TEMP succeeded"
+
+Write-Host "`n=== 6. Headless GUI tests (src + dist) ==="
+powershell.exe -STA -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root "src\App.ps1") -HeadlessTest
+Assert-True ($LASTEXITCODE -eq 0) "src/App.ps1 -HeadlessTest exited 0"
+powershell.exe -STA -NoProfile -ExecutionPolicy Bypass -File $distPath -HeadlessTest
+Assert-True ($LASTEXITCODE -eq 0) "dist/ThinkBookUtil.ps1 -HeadlessTest exited 0"
+
+Write-Host "`n=== 7. Apply & Revert Dry-Run checks ==="
+$appDry = Invoke-OmakaseApply -DryRun
+Assert-True ($appDry.Warnings.Count -eq 0) "Invoke-OmakaseApply -DryRun had 0 warnings (Applied=$($appDry.Applied), Skipped=$($appDry.Skipped))"
+$revDry = Invoke-OmakaseRevert -DryRun
+Assert-True ($revDry.Warnings.Count -eq 0) "Invoke-OmakaseRevert -DryRun had 0 warnings (Restored=$($revDry.Restored))"
+
+Write-Host "`n=== 8. Local backup JSON integrity (if present) ==="
+if (Test-Path $Script:BackupDir) {
+    foreach ($jf in Get-ChildItem (Join-Path $Script:BackupDir "*.json")) {
+        $null = Get-Content $jf.FullName -Raw | ConvertFrom-Json
+        Assert-True $true "Backup JSON valid: $($jf.Name)"
+    }
+}
+
+Write-Host "`nALL THINKBOOKUTIL TESTS PASSED!" -ForegroundColor Cyan

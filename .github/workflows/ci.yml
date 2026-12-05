@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify committed dist/ThinkBookUtil.ps1 matches Build-Release.ps1
+        shell: powershell
+        run: |
+          .\Build-Release.ps1
+          $diff = git status --porcelain dist/ThinkBookUtil.ps1
+          if ($diff) {
+            Write-Error "dist/ThinkBookUtil.ps1 is out of sync with src/. Run .\Build-Release.ps1 and commit."
+          }
+
+      - name: Run automated test suite
+        shell: powershell
+        run: |
+          powershell.exe -STA -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-ThinkBookUtil.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

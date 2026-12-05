@@ -1,0 +1,269 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="ThinkBookUtil - ThinkPad T14s Gen 1 AMD | Omakase Edition"
+        Width="980" Height="670" MinWidth="860" MinHeight="580"
+        WindowStartupLocation="CenterScreen"
+        Background="#0F1117" Foreground="#F3F4F6"
+        FontFamily="Segoe UI">
+
+    <Window.Resources>
+        <Style x:Key="NavButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="#9CA3AF"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="HorizontalContentAlignment" Value="Left"/>
+            <Setter Property="Padding" Value="14,10"/>
+            <Setter Property="Margin" Value="0,2"/>
+            <Setter Property="FontSize" Value="13.5"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="8" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#1E2230"/>
+                                <Setter Property="Foreground" Value="#F9FAFB"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="PrimaryButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="#3B82F6"/>
+            <Setter Property="Foreground" Value="#FFFFFF"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="22,12"/>
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="10" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#2563EB"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.5"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="DangerOutlineButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="#161922"/>
+            <Setter Property="Foreground" Value="#F87171"/>
+            <Setter Property="BorderBrush" Value="#7F1D1D"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="18,12"/>
+            <Setter Property="FontSize" Value="13.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="10" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#2A161B"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.5"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="MetricCardStyle" TargetType="Border">
+            <Setter Property="Background" Value="#161922"/>
+            <Setter Property="BorderBrush" Value="#252A38"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="Padding" Value="16"/>
+            <Setter Property="Margin" Value="6"/>
+        </Style>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="220"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+
+        <!-- Sidebar -->
+        <Border Grid.Column="0" Background="#131620" BorderBrush="#222634" BorderThickness="0,0,1,0" Padding="14,18">
+            <DockPanel LastChildFill="False">
+                <StackPanel DockPanel.Dock="Top">
+                    <TextBlock Text="ThinkBookUtil" FontSize="19" FontWeight="Bold" Foreground="#F9FAFB"/>
+                    <TextBlock Text="T14s Gen 1 AMD | Omakase" FontSize="11.5" Foreground="#6B7280" Margin="0,2,0,18"/>
+
+                    <Button x:Name="NavHome" Content="Home (Omakase)" Style="{StaticResource NavButtonStyle}" Background="#1E2230" Foreground="#F9FAFB" FontWeight="SemiBold"/>
+                    <Button x:Name="NavPower" Content="Power &amp; CPU" Style="{StaticResource NavButtonStyle}"/>
+                    <Button x:Name="NavSleep" Content="Sleep &amp; Radio" Style="{StaticResource NavButtonStyle}"/>
+                    <Button x:Name="NavDebloat" Content="Debloat &amp; Privacy" Style="{StaticResource NavButtonStyle}"/>
+                    <Button x:Name="NavThinkPad" Content="ThinkPad &amp; Polish" Style="{StaticResource NavButtonStyle}"/>
+                </StackPanel>
+
+                <StackPanel DockPanel.Dock="Bottom">
+                    <TextBlock Text="Zero third-party drivers" FontSize="11" Foreground="#4B5563"/>
+                    <TextBlock x:Name="TxtVersion" Text="v1.0.0 | MIT License" FontSize="11" Foreground="#4B5563" Margin="0,2,0,0"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Main Content -->
+        <DockPanel Grid.Column="1" Margin="22,18,22,16">
+            <!-- Non-Admin Banner -->
+            <Border x:Name="AdminBanner" DockPanel.Dock="Top" Background="#2A2010" BorderBrush="#92400E" BorderThickness="1" CornerRadius="8" Padding="12,8" Margin="0,0,0,10" Visibility="Collapsed">
+                <DockPanel>
+                    <Button x:Name="BtnElevate" DockPanel.Dock="Right" Content="Relaunch as Admin" Background="#D97706" Foreground="#FFFFFF" BorderThickness="0" Padding="12,5" FontSize="12" FontWeight="SemiBold" Cursor="Hand"/>
+                    <TextBlock Text="Read-only preview mode - Administrator privileges are needed to apply or revert system tweaks." VerticalAlignment="Center" Foreground="#FDE68A" FontSize="12.5"/>
+                </DockPanel>
+            </Border>
+
+            <!-- Non-Target Hardware Banner -->
+            <Border x:Name="HardwareBanner" DockPanel.Dock="Top" Background="#172554" BorderBrush="#1D4ED8" BorderThickness="1" CornerRadius="8" Padding="12,8" Margin="0,0,0,10" Visibility="Collapsed">
+                <TextBlock x:Name="TxtHardwareBanner" Text="Non-ThinkPad hardware detected: AMD/ThinkPad-specific BIOS checks are safely skipped." VerticalAlignment="Center" Foreground="#BFDBFE" FontSize="12"/>
+            </Border>
+
+            <!-- Footer Progress & Status -->
+            <Border DockPanel.Dock="Bottom" Background="#161922" BorderBrush="#252A38" BorderThickness="1" CornerRadius="8" Padding="12,8" Margin="0,12,0,0">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="200"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="TxtStatus" Text="Ready - live telemetry active." VerticalAlignment="Center" Foreground="#9CA3AF" FontSize="12"/>
+                    <ProgressBar x:Name="ProgressBarMain" Grid.Column="1" Height="8" Minimum="0" Maximum="100" Value="0" Background="#0F1117" Foreground="#3B82F6" BorderThickness="0"/>
+                </Grid>
+            </Border>
+
+            <!-- View 1: Home Omakase -->
+            <Grid x:Name="ViewHome" Visibility="Visible">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <StackPanel Grid.Row="0" Margin="6,0,6,10">
+                    <TextBlock Text="MacBook Mode Dashboard" FontSize="22" FontWeight="Bold" Foreground="#F9FAFB"/>
+                    <TextBlock Text="Everything Windows Settings leaves out - curated and verified for your Ryzen 5 PRO 4650U." FontSize="13" Foreground="#9CA3AF" Margin="0,3,0,0"/>
+                </StackPanel>
+
+                <!-- 2x3 Live Metric Cards -->
+                <Grid Grid.Row="1" VerticalAlignment="Top">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <Border Grid.Row="0" Grid.Column="0" Style="{StaticResource MetricCardStyle}">
+                        <StackPanel>
+                            <TextBlock Text="LIVE POWER DRAW" FontSize="11" FontWeight="SemiBold" Foreground="#6B7280"/>
+                            <TextBlock x:Name="TxtDrainValue" Text="-- W" FontSize="26" FontWeight="Bold" Foreground="#22C55E" Margin="0,6,0,2"/>
+                            <TextBlock x:Name="TxtDrainSub" Text="Checking battery..." FontSize="12" Foreground="#9CA3AF"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Row="0" Grid.Column="1" Style="{StaticResource MetricCardStyle}">
+                        <StackPanel>
+                            <TextBlock Text="ESTIMATED RUNTIME" FontSize="11" FontWeight="SemiBold" Foreground="#6B7280"/>
+                            <TextBlock x:Name="TxtRuntimeValue" Text="-- hrs" FontSize="26" FontWeight="Bold" Foreground="#F9FAFB" Margin="0,6,0,2"/>
+                            <TextBlock x:Name="TxtRuntimeSub" Text="-- / -- Wh" FontSize="12" Foreground="#9CA3AF"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Row="0" Grid.Column="2" Style="{StaticResource MetricCardStyle}">
+                        <StackPanel>
+                            <TextBlock Text="LAST SLEEP EFFICIENCY" FontSize="11" FontWeight="SemiBold" Foreground="#6B7280"/>
+                            <TextBlock x:Name="TxtSleepValue" Text="--% DRIPS" FontSize="26" FontWeight="Bold" Foreground="#60A5FA" Margin="0,6,0,2"/>
+                            <TextBlock x:Name="TxtSleepSub" Text="Modern Standby + Hibernate" FontSize="12" Foreground="#9CA3AF"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Row="1" Grid.Column="0" Style="{StaticResource MetricCardStyle}">
+                        <StackPanel>
+                            <TextBlock Text="MACBOOK READINESS" FontSize="11" FontWeight="SemiBold" Foreground="#6B7280"/>
+                            <TextBlock x:Name="TxtScoreValue" Text="--%" FontSize="26" FontWeight="Bold" Foreground="#22C55E" Margin="0,6,0,2"/>
+                            <TextBlock x:Name="TxtScoreSub" Text="-- / -- optimal" FontSize="12" Foreground="#9CA3AF"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Row="1" Grid.Column="1" Style="{StaticResource MetricCardStyle}">
+                        <StackPanel>
+                            <TextBlock Text="CPU &amp; BACKLIGHT" FontSize="11" FontWeight="SemiBold" Foreground="#6B7280"/>
+                            <TextBlock x:Name="TxtCpuBrightValue" Text="--% | --%" FontSize="26" FontWeight="Bold" Foreground="#F9FAFB" Margin="0,6,0,2"/>
+                            <TextBlock x:Name="TxtCpuBrightSub" Text="CPU load | Screen brightness" FontSize="12" Foreground="#9CA3AF"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Row="1" Grid.Column="2" Style="{StaticResource MetricCardStyle}">
+                        <StackPanel>
+                            <TextBlock Text="TOP ACTIVE PROCESS" FontSize="11" FontWeight="SemiBold" Foreground="#6B7280"/>
+                            <TextBlock x:Name="TxtTopAppValue" Text="--" FontSize="22" FontWeight="Bold" Foreground="#F9FAFB" Margin="0,8,0,4" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock x:Name="TxtTopAppSub" Text="Highest cumulative CPU" FontSize="12" Foreground="#9CA3AF"/>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- Pure 2-Button Hero Action Bar -->
+                <Border Grid.Row="2" Background="#161922" BorderBrush="#252A38" BorderThickness="1" CornerRadius="12" Padding="18" Margin="6,8,6,0">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="BtnApplyOmakase" Content="Apply / Fix Drift (Omakase)" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,10,0"/>
+                            <Button x:Name="BtnRevertAll" Content="Revert All to Stock" Style="{StaticResource DangerOutlineButtonStyle}"/>
+                        </StackPanel>
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                            <TextBlock Text="Chef's Omakase Setup" FontSize="15" FontWeight="SemiBold" Foreground="#F9FAFB"/>
+                            <TextBlock Text="One click enforces all power, sleep, radio, debloat, and desktop polish tweaks with full backup." FontSize="12.5" Foreground="#9CA3AF" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+            </Grid>
+
+            <!-- View 2: Audit Tabs -->
+            <Grid x:Name="ViewAudit" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <DockPanel Grid.Row="0" Margin="0,0,0,12">
+                    <TextBlock x:Name="TxtAuditSummary" DockPanel.Dock="Right" Text="0 Optimal | 0 Drifted" VerticalAlignment="Center" FontSize="13" FontWeight="SemiBold" Foreground="#9CA3AF"/>
+                    <TextBlock x:Name="TxtAuditTitle" Text="Category Audit" FontSize="22" FontWeight="Bold" Foreground="#F9FAFB"/>
+                </DockPanel>
+
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
+                    <StackPanel x:Name="AuditRowsHost"/>
+                </ScrollViewer>
+
+                <Expander x:Name="ExpTechnical" Grid.Row="2" Header="Inspect Technical Details" Foreground="#9CA3AF" Background="#161922" BorderBrush="#252A38" BorderThickness="1" Padding="8" Margin="0,10,0,0" IsExpanded="False">
+                    <ScrollViewer MaxHeight="150" VerticalScrollBarVisibility="Auto">
+                        <StackPanel x:Name="TechRowsHost" Margin="4"/>
+                    </ScrollViewer>
+                </Expander>
+            </Grid>
+        </DockPanel>
+    </Grid>
+</Window>
