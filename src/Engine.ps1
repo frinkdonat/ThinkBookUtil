@@ -102,15 +102,21 @@ function Test-ServiceOptimal {
 function Get-PowerSchemeDcMap {
     param([string]$SchemeGuid)
     $map = @{}
-    $lines = powercfg /qh $SchemeGuid 2>&1
-    if ($LASTEXITCODE -ne 0) { return $map }
-    $curGuid = $null
-    foreach ($line in $lines) {
-        if ($line -match 'Power Setting GUID:\s*([0-9a-fA-F-]{36})') {
-            $curGuid = $Matches[1].ToLowerInvariant()
-        } elseif ($curGuid -and $line -match 'Current DC Power Setting Index:\s*0x([0-9a-fA-F]+)') {
-            $map[$curGuid] = [Convert]::ToInt64($Matches[1], 16)
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $lines = & powercfg /qh $SchemeGuid 2>$null
+        if ($LASTEXITCODE -ne 0) { return $map }
+        $curGuid = $null
+        foreach ($line in $lines) {
+            if ($line -match 'Power Setting GUID:\s*([0-9a-fA-F-]{36})') {
+                $curGuid = $Matches[1].ToLowerInvariant()
+            } elseif ($curGuid -and $line -match 'Current DC Power Setting Index:\s*0x([0-9a-fA-F]+)') {
+                $map[$curGuid] = [Convert]::ToInt64($Matches[1], 16)
+            }
         }
+    } finally {
+        $ErrorActionPreference = $prevEap
     }
     return $map
 }
@@ -311,6 +317,7 @@ function Get-SystemAudit {
     # 1. Power & Sleep Settings
     foreach ($p in $Script:PowerSettingsCatalog) {
         if (-not $hw.IsAmdCpu -and $p.Key -in @("AMD_POWER_SLIDER", "MIN_AMD_SLIDER")) { continue }
+        if ($p.Scheme -eq "OverlayMin" -and $minMap.Count -eq 0) { continue }
         $map = if ($p.Scheme -eq "OverlayMin") { $minMap } else { $balMap }
         $g = $p.Guid.ToLowerInvariant()
         $actual = if ($map.ContainsKey($g)) { $map[$g] } else { $null }
@@ -347,7 +354,10 @@ function Get-SystemAudit {
     }
 
     # 3. Wake-armed devices
-    $wakeOut = (powercfg /devicequery wake_armed 2>&1) -join '; '
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $wakeOut = ((& powercfg /devicequery wake_armed 2>&1) | ForEach-Object { "$_" }) -join '; '
+    $ErrorActionPreference = $prevEap
     $wakeOk = ($wakeOut -match 'NONE')
     $items += [PSCustomObject]@{
         Tab             = "Sleep & Radio"
@@ -628,6 +638,10 @@ function Invoke-OmakaseApply {
             $skipped++
             continue
         }
+        if ($p.Scheme -eq "OverlayMin" -and $minMap.Count -eq 0) {
+            $skipped++
+            continue
+        }
         $map    = if ($p.Scheme -eq "OverlayMin") { $minMap } else { $balMap }
         $scheme = if ($p.Scheme -eq "OverlayMin") { $Script:OverlayMinScheme } else { $Script:BalancedScheme }
         $g      = $p.Guid.ToLowerInvariant()
@@ -636,14 +650,18 @@ function Invoke-OmakaseApply {
             continue
         }
         if (-not $DryRun) {
+            $prevEap = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
             try {
-                $out = powercfg /setdcvalueindex $scheme $p.Sub $p.Guid $p.Target 2>&1
-                if ($LASTEXITCODE -ne 0) { throw ($out -join ' ') }
+                $out = & powercfg /setdcvalueindex $scheme $p.Sub $p.Guid $p.Target 2>&1
+                if ($LASTEXITCODE -ne 0) { throw (($out | ForEach-Object { "$_" }) -join ' ') }
                 $applied++; $changedPower = $true
                 Write-ThinkBookLog "APPLY" "Power $($p.Scheme)::$($p.Key) -> $($p.Target)"
             } catch {
                 $warnings += "Power $($p.Key): $($_.Exception.Message)"
                 Write-ThinkBookLog "WARN" "Power $($p.Key) failed: $($_.Exception.Message)"
+            } finally {
+                $ErrorActionPreference = $prevEap
             }
         } else {
             $applied++
