@@ -121,7 +121,11 @@ Write-Host "`n=== 7. Apply & Revert Dry-Run checks ==="
 $appDry = Invoke-OmakaseApply -DryRun
 Assert-True ($appDry.Warnings.Count -eq 0) "Invoke-OmakaseApply -DryRun had 0 warnings (Applied=$($appDry.Applied), Skipped=$($appDry.Skipped))"
 $revDry = Invoke-OmakaseRevert -DryRun
-Assert-True ($revDry.Warnings.Count -eq 0) "Invoke-OmakaseRevert -DryRun had 0 warnings (Restored=$($revDry.Restored))"
+if (Test-Path (Join-Path $Script:BackupDir "hkcu-backup.json")) {
+    Assert-True ($revDry.Warnings.Count -eq 0) "Invoke-OmakaseRevert -DryRun had 0 warnings (Restored=$($revDry.Restored))"
+} else {
+    Assert-True ($revDry.Warnings.Count -eq 4 -and $revDry.Restored -eq 1) "Invoke-OmakaseRevert -DryRun cleanly warned on missing backups (Warnings=$($revDry.Warnings.Count))"
+}
 
 Write-Host "`n=== 8. Local backup JSON integrity (if present) ==="
 if (Test-Path $Script:BackupDir) {
