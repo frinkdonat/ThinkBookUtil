@@ -14,6 +14,7 @@ if ($env:THINKBOOKUTIL_HEADLESS -eq "1") { $HeadlessTest = $true }
 function Invoke-SelfRelaunch {
     param([switch]$Elevate, [switch]$StageOnly)
     $targetPath = if ($Script:SelfCompiledPath) { $Script:SelfCompiledPath } elseif ($PSCommandPath) { $PSCommandPath } else { $null }
+    $createdStage = $false
     if ((-not $targetPath -or $StageOnly) -and (Get-Command Start-ThinkBookUtil -ErrorAction SilentlyContinue)) {
         $elevDir = Join-Path $env:LOCALAPPDATA "ThinkBookUtil"
         New-Item -ItemType Directory -Force -Path $elevDir | Out-Null
@@ -21,16 +22,24 @@ function Invoke-SelfRelaunch {
         $fnBody = (Get-Command Start-ThinkBookUtil).Definition
         $staged = "function Start-ThinkBookUtil {`r`n$fnBody`r`n}`r`nStart-ThinkBookUtil"
         [System.IO.File]::WriteAllText($targetPath, $staged, [System.Text.UTF8Encoding]::new($false))
+        $createdStage = $true
     }
     if ($StageOnly) { return $targetPath }
     if (-not $targetPath) { return $false }
     $argList = @("-STA", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", "`"$targetPath`"")
-    if ($Elevate) {
-        Start-Process -FilePath "powershell.exe" -ArgumentList $argList -Verb RunAs
-    } else {
-        Start-Process -FilePath "powershell.exe" -ArgumentList $argList
+    try {
+        if ($Elevate) {
+            Start-Process -FilePath "powershell.exe" -ArgumentList $argList -Verb RunAs
+        } else {
+            Start-Process -FilePath "powershell.exe" -ArgumentList $argList
+        }
+        return $true
+    } catch {
+        if ($createdStage -and $targetPath -and (Test-Path $targetPath)) {
+            Remove-Item -Path $targetPath -Force -ErrorAction SilentlyContinue
+        }
+        return $false
     }
-    return $true
 }
 
 # Clean up any temporary elevation wrapper after startup
@@ -315,7 +324,7 @@ $ctrl.BtnElevate.Add_Click({
     if (Invoke-SelfRelaunch -Elevate) {
         $window.Close()
     } else {
-        [System.Windows.MessageBox]::Show("Please run PowerShell as Administrator and re-run the command.", "ThinkBookUtil", "OK", "Information") | Out-Null
+        $ctrl.TxtStatus.Text = "Elevation canceled - staying in read-only preview mode."
     }
 })
 
@@ -339,17 +348,27 @@ $ctrl.BtnApplyOmakase.Add_Click({
     }
 
     $preview = Invoke-OmakaseApply -DryRun
-    $conf = [System.Windows.MessageBox]::Show(
-        "$($preview.Applied) setting(s) will be updated ($($preview.Skipped) already optimal).`r`n`r`nBackups are stored in:`r`n$($Script:BackupDir)`r`n`r`nYou can undo everything anytime with 'Revert All to Stock'. Proceed?",
-        "Confirm Omakase Apply",
-        [System.Windows.MessageBoxButton]::YesNo,
-        [System.Windows.MessageBoxImage]::Question,
-        [System.Windows.MessageBoxResult]::No
-    )
-    if ($conf -ne [System.Windows.MessageBoxResult]::Yes) { return }
+    $driftedBios = @($Script:LastAudit.Items | Where-Object { -not $_.AuditOnly -and $_.BiosKey -and $_.Status -eq "Drifted" })
+
+    if ($preview.Applied -eq 0 -and $driftedBios.Count -eq 0) {
+        Update-AuditUI
+        Update-TelemetryUI -RefreshSleep
+        [System.Windows.MessageBox]::Show("All $($Script:LastAudit.TotalChecked) settings are already optimal - no changes needed!", "ThinkBookUtil", "OK", "Information") | Out-Null
+        return
+    }
+
+    if ($preview.Applied -gt 0) {
+        $conf = [System.Windows.MessageBox]::Show(
+            "$($preview.Applied) setting(s) will be updated ($($preview.Skipped) already optimal).`r`n`r`nBackups are stored in:`r`n$($Script:BackupDir)`r`n`r`nYou can undo everything anytime with 'Revert All to Stock'. Proceed?",
+            "Confirm Omakase Apply",
+            [System.Windows.MessageBoxButton]::YesNo,
+            [System.Windows.MessageBoxImage]::Question,
+            [System.Windows.MessageBoxResult]::No
+        )
+        if ($conf -ne [System.Windows.MessageBoxResult]::Yes) { return }
+    }
 
     $includeBios = $false
-    $driftedBios = @($Script:LastAudit.Items | Where-Object { -not $_.AuditOnly -and $_.BiosKey -and $_.Status -eq "Drifted" })
     if ($driftedBios.Count -gt 0) {
         $biosList = ($driftedBios | ForEach-Object { "- $($_.Title): $($_.Actual) -> $($_.Expected)" }) -join "`r`n"
         $bAns = [System.Windows.MessageBox]::Show(
@@ -361,6 +380,8 @@ $ctrl.BtnApplyOmakase.Add_Click({
         )
         $includeBios = ($bAns -eq [System.Windows.MessageBoxResult]::Yes)
     }
+
+    if ($preview.Applied -eq 0 -and -not $includeBios) { return }
 
     $ctrl.BtnApplyOmakase.IsEnabled = $false
     $ctrl.BtnRevertAll.IsEnabled = $false
@@ -374,9 +395,10 @@ $ctrl.BtnApplyOmakase.Add_Click({
         Update-AuditUI
         Update-TelemetryUI -RefreshSleep
         $warnNote = if ($res.Warnings.Count -gt 0) { "`r`nWarnings ($($res.Warnings.Count)): see $($res.LogPath)" } else { "" }
+        $tipNote  = if ($res.Applied -gt 0) { "`r`n`r`nTip: Sign out or restart Windows once so File Explorer, touchpad, and any BIOS changes take full effect." } else { "" }
         $ctrl.TxtStatus.Text = "Applied: $($res.Applied) | Skipped: $($res.Skipped) | Warnings: $($res.Warnings.Count) | Backups: $($Script:BackupDir)"
         [System.Windows.MessageBox]::Show(
-            "MacBook Mode Omakase complete!`r`n`r`nScore: $($Script:LastAudit.OptimalCount)/$($Script:LastAudit.TotalChecked) optimal`r`nApplied: $($res.Applied) | Already Optimal: $($res.Skipped)$warnNote",
+            "MacBook Mode Omakase complete!`r`n`r`nScore: $($Script:LastAudit.OptimalCount)/$($Script:LastAudit.TotalChecked) optimal`r`nApplied: $($res.Applied) | Already Optimal: $($res.Skipped)$warnNote$tipNote",
             "ThinkBookUtil",
             "OK",
             "Information"
@@ -413,8 +435,9 @@ $ctrl.BtnRevertAll.Add_Click({
         }
         Update-AuditUI
         Update-TelemetryUI -RefreshSleep
+        $warnNote = if ($res.Warnings.Count -gt 0) { "`r`nWarnings ($($res.Warnings.Count)): see $($res.LogPath)" } else { "" }
         $ctrl.TxtStatus.Text = "Reverted: $($res.Restored) | Warnings: $($res.Warnings.Count)"
-        [System.Windows.MessageBox]::Show("Original backed-up settings restored ($($res.Restored) items).", "ThinkBookUtil", "OK", "Information") | Out-Null
+        [System.Windows.MessageBox]::Show("Original backed-up settings restored ($($res.Restored) items).$warnNote`r`n`r`nTip: Sign out or restart Windows once for all Explorer/touchpad defaults to settle.", "ThinkBookUtil", "OK", "Information") | Out-Null
     } catch {
         [System.Windows.MessageBox]::Show("Error reverting: $($_.Exception.Message)", "ThinkBookUtil Error", "OK", "Error") | Out-Null
     } finally {
@@ -445,7 +468,9 @@ $timer.Interval = [TimeSpan]::FromSeconds(5)
 $timer.Add_Tick({
     if ($window.WindowState -eq [System.Windows.WindowState]::Minimized -or -not $window.IsVisible) { return }
     $Script:TickCounter++
-    Update-TelemetryUI -SkipTopProcess:($Script:TickCounter % 3 -ne 0)
+    try {
+        Update-TelemetryUI -SkipTopProcess:($Script:TickCounter % 3 -ne 0)
+    } catch { }
 })
 $timer.Start()
 

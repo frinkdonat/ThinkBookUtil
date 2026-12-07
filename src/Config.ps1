@@ -5,7 +5,7 @@
 #>
 
 $Script:AppName        = "ThinkBookUtil"
-$Script:AppVersion     = "1.0.0"
+$Script:AppVersion     = "1.0.1"
 $Script:TargetHardware = "ThinkPad T14s Gen 1 AMD (Ryzen 5 PRO 4650U)"
 
 $Script:RepoSlug = "frinkdonat/ThinkBookUtil"
@@ -55,7 +55,7 @@ $Script:PowerSettingsCatalog = @(
     # --- Tab 2: Sleep & Radio ---
     @{ Key="CONNECTIVITYINSTANDBY"; Scheme="Balanced"; Tab="Sleep & Radio"; Group="Modern Standby & Hibernate"; Title="Network During Modern Standby"; Friendly="Disables Wi-Fi polling during sleep (0) to eliminate standby drain"; Sub="fea3413e-7e05-4911-9a71-700331f1c294"; Guid="f15576e8-98b7-4186-b944-eafa664402d9"; Target=0; Stock=2; Unit="" },
     @{ Key="DISCONNECTEDSTANDBYMODE"; Scheme="Balanced"; Tab="Sleep & Radio"; Group="Modern Standby & Hibernate"; Title="Disconnected Standby Mode"; Friendly="Uses Aggressive (1) deep hardware sleep when lid is closed"; Sub="fea3413e-7e05-4911-9a71-700331f1c294"; Guid="68afb2d9-ee95-47a8-8f50-4115088073b1"; Target=1; Stock=0; Unit="" },
-    @{ Key="HIBERNATEIDLE"; Scheme="Balanced"; Tab="Sleep & Radio"; Group="Modern Standby & Hibernate"; Title="Auto-Hibernate Timeout"; Friendly="Transitions from Modern Standby to 0%-drain Hibernate after 30 minutes"; Sub="238c9fa8-0aad-41ed-83f4-97be242c8f20"; Guid="9d7815a6-7ee4-497e-8888-515a05f02364"; Target=1800; Stock=0x7fffffff; Unit="sec" },
+    @{ Key="HIBERNATEIDLE"; Scheme="Balanced"; Tab="Sleep & Radio"; Group="Modern Standby & Hibernate"; Title="Auto-Hibernate Timeout"; Friendly="Transitions from Modern Standby to 0%-drain Hibernate after 30 minutes"; Sub="238c9fa8-0aad-41ed-83f4-97be242c8f20"; Guid="9d7815a6-7ee4-497e-8888-515a05f02364"; Target=1800; Stock=0; Unit="sec" },
     @{ Key="STANDBYBUDGETPERCENT"; Scheme="Balanced"; Tab="Sleep & Radio"; Group="Modern Standby & Hibernate"; Title="Adaptive Standby Drain Cap"; Friendly="Forces auto-hibernate if sleep ever uses more than 2% battery"; Sub="8619b916-e004-4dd8-9b66-dae86f806698"; Guid="9fe527be-1b70-48da-930d-7bcf17b44990"; Target=2; Stock=5; Unit="%" },
     @{ Key="WIRELESS_PSM"; Scheme="Balanced"; Tab="Sleep & Radio"; Group="Radio, Storage & Display"; Title="Wireless Adapter Power Saving"; Friendly="Sets Wi-Fi power saving to Maximum (3) on battery"; Sub="19cbb8fa-5279-450e-9fac-8a3d5fedd0c1"; Guid="12bbebe6-58d6-4636-95bb-3217ef867c1a"; Target=3; Stock=2; Unit="" },
     @{ Key="USB3_LPM"; Scheme="Balanced"; Tab="Sleep & Radio"; Group="Radio, Storage & Display"; Title="USB 3 Link Power Management"; Friendly="Uses Maximum Power Savings (3) for idle USB ports/controllers"; Sub="2a737441-1930-4402-8d77-b2bebba308a3"; Guid="d4e98f31-5ffe-4ce1-be31-1b38b384c009"; Target=3; Stock=2; Unit="" },

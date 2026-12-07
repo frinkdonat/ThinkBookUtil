@@ -29,8 +29,29 @@ function Write-ThinkBookLog {
 
 function ConvertTo-RegDWord {
     param([Parameter(Mandatory)][object]$Value)
-    $u = [uint32]$Value
+    $i64 = [int64]$Value
+    if ($i64 -lt 0) { return [int32]$i64 }
+    $u = [uint32]$i64
     return [BitConverter]::ToInt32([BitConverter]::GetBytes($u), 0)
+}
+
+function Invoke-PowerCfgSafe {
+    param([Parameter(Mandatory)][string[]]$Arguments)
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $lines = @(& powercfg @Arguments 2>&1 | ForEach-Object { "$_" })
+        return [PSCustomObject]@{ ExitCode = $LASTEXITCODE; Lines = $lines }
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+}
+
+function Get-WakeArmedDevices {
+    $res = Invoke-PowerCfgSafe @('/devicequery', 'wake_armed')
+    if ($res.ExitCode -ne 0) { return @() }
+    $devs = @($res.Lines | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -ne 'NONE' })
+    return $devs
 }
 
 function Get-HardwareGuard {
@@ -102,21 +123,15 @@ function Test-ServiceOptimal {
 function Get-PowerSchemeDcMap {
     param([string]$SchemeGuid)
     $map = @{}
-    $prevEap = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    try {
-        $lines = & powercfg /qh $SchemeGuid 2>$null
-        if ($LASTEXITCODE -ne 0) { return $map }
-        $curGuid = $null
-        foreach ($line in $lines) {
-            if ($line -match 'Power Setting GUID:\s*([0-9a-fA-F-]{36})') {
-                $curGuid = $Matches[1].ToLowerInvariant()
-            } elseif ($curGuid -and $line -match 'Current DC Power Setting Index:\s*0x([0-9a-fA-F]+)') {
-                $map[$curGuid] = [Convert]::ToInt64($Matches[1], 16)
-            }
+    $res = Invoke-PowerCfgSafe @('/qh', $SchemeGuid)
+    if ($res.ExitCode -ne 0) { return $map }
+    $curGuid = $null
+    foreach ($line in $res.Lines) {
+        if ($line -match 'Power Setting GUID:\s*([0-9a-fA-F-]{36})') {
+            $curGuid = $Matches[1].ToLowerInvariant()
+        } elseif ($curGuid -and $line -match 'Current DC Power Setting Index:\s*0x([0-9a-fA-F]+)') {
+            $map[$curGuid] = [Convert]::ToInt64($Matches[1], 16)
         }
-    } finally {
-        $ErrorActionPreference = $prevEap
     }
     return $map
 }
@@ -354,11 +369,8 @@ function Get-SystemAudit {
     }
 
     # 3. Wake-armed devices
-    $prevEap = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    $wakeOut = ((& powercfg /devicequery wake_armed 2>&1) | ForEach-Object { "$_" }) -join '; '
-    $ErrorActionPreference = $prevEap
-    $wakeOk = ($wakeOut -match 'NONE')
+    $wakeDevs = @(Get-WakeArmedDevices)
+    $wakeOk = ($wakeDevs.Count -eq 0)
     $items += [PSCustomObject]@{
         Tab             = "Sleep & Radio"
         Group           = "Wake Hygiene"
@@ -366,7 +378,7 @@ function Get-SystemAudit {
         FriendlySummary = "Ensures no USB/network device can silently wake the laptop in your bag"
         TechnicalDetail = "powercfg /devicequery wake_armed"
         Expected        = "NONE"
-        Actual          = $wakeOut.Trim()
+        Actual          = $(if ($wakeOk) { "NONE" } else { $wakeDevs -join '; ' })
         Status          = $(if ($wakeOk) { "Optimal" } else { "Drifted" })
     }
 
@@ -492,7 +504,7 @@ function Save-MergedBackups {
     # Informational snapshot only; Revert restores verified Stock values from Config.ps1
     $powBackup = Join-Path $Script:BackupDir "pre-thinkbookutil-snapshot.pow"
     if (-not (Test-Path $powBackup)) {
-        powercfg /export "$powBackup" $Script:BalancedScheme 2>&1 | Out-Null
+        [void](Invoke-PowerCfgSafe @('/export', "$powBackup", $Script:BalancedScheme))
     }
 
     # Merge Services backup
@@ -592,6 +604,15 @@ function Save-MergedBackups {
         [PSCustomObject]@{ Path = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run"; Name = "Logitech Download Assistant"; Value = $logi.Value } |
             ConvertTo-Json -Depth 3 | Out-File -FilePath $runBackup -Encoding UTF8
     }
+
+    # Wake-armed devices backup
+    $wakeBackup = Join-Path $Script:BackupDir "before-wake.json"
+    if (-not (Test-Path $wakeBackup)) {
+        $wakeDevs = @(Get-WakeArmedDevices)
+        if ($wakeDevs.Count -gt 0) {
+            ConvertTo-Json -InputObject @($wakeDevs) -Depth 2 | Out-File -FilePath $wakeBackup -Encoding UTF8
+        }
+    }
 }
 
 function Invoke-OmakaseApply {
@@ -650,25 +671,21 @@ function Invoke-OmakaseApply {
             continue
         }
         if (-not $DryRun) {
-            $prevEap = $ErrorActionPreference
-            $ErrorActionPreference = 'Continue'
-            try {
-                $out = & powercfg /setdcvalueindex $scheme $p.Sub $p.Guid $p.Target 2>&1
-                if ($LASTEXITCODE -ne 0) { throw (($out | ForEach-Object { "$_" }) -join ' ') }
+            $pRes = Invoke-PowerCfgSafe @('/setdcvalueindex', $scheme, $p.Sub, $p.Guid, "$($p.Target)")
+            if ($pRes.ExitCode -eq 0) {
                 $applied++; $changedPower = $true
                 Write-ThinkBookLog "APPLY" "Power $($p.Scheme)::$($p.Key) -> $($p.Target)"
-            } catch {
-                $warnings += "Power $($p.Key): $($_.Exception.Message)"
-                Write-ThinkBookLog "WARN" "Power $($p.Key) failed: $($_.Exception.Message)"
-            } finally {
-                $ErrorActionPreference = $prevEap
+            } else {
+                $msg = ($pRes.Lines -join ' ').Trim()
+                $warnings += "Power $($p.Key): $msg"
+                Write-ThinkBookLog "WARN" "Power $($p.Key) failed: $msg"
             }
         } else {
             $applied++
         }
     }
     if (-not $DryRun -and $changedPower) {
-        powercfg /setactive $Script:BalancedScheme 2>&1 | Out-Null
+        [void](Invoke-PowerCfgSafe @('/setactive', $Script:BalancedScheme))
     }
 
     Invoke-Progress $ProgressCallback 40 "Setting bloat & telemetry services to on-demand..."
@@ -762,6 +779,27 @@ function Invoke-OmakaseApply {
             }
         } else {
             $applied++
+        }
+    }
+
+    $wakeDevs = @(Get-WakeArmedDevices | Where-Object { $_ -notmatch 'ACPI|Lid|Power Button|Sleep Button' })
+    if ($wakeDevs.Count -eq 0) {
+        $skipped++
+    } else {
+        foreach ($dev in $wakeDevs) {
+            if (-not $DryRun) {
+                $wRes = Invoke-PowerCfgSafe @('/devicedisablewake', $dev)
+                if ($wRes.ExitCode -eq 0) {
+                    $applied++
+                    Write-ThinkBookLog "APPLY" "Disabled wake-armed device: $dev"
+                } else {
+                    $msg = ($wRes.Lines -join ' ').Trim()
+                    $warnings += "Wake $dev`: $msg"
+                    Write-ThinkBookLog "WARN" "Disable wake failed ($dev): $msg"
+                }
+            } else {
+                $applied++
+            }
         }
     }
 
@@ -869,18 +907,22 @@ function Invoke-OmakaseRevert {
 
     Invoke-Progress $ProgressCallback 15 "Restoring verified Windows stock power plan values..."
     $hw = Get-HardwareGuard
+    $minMap = Get-PowerSchemeDcMap -SchemeGuid $Script:OverlayMinScheme
     if (-not $DryRun) {
-        try {
-            foreach ($p in $Script:PowerSettingsCatalog) {
-                if (-not $hw.IsAmdCpu -and $p.Key -in @("AMD_POWER_SLIDER", "MIN_AMD_SLIDER")) { continue }
-                $scheme = if ($p.Scheme -eq "OverlayMin") { $Script:OverlayMinScheme } else { $Script:BalancedScheme }
-                powercfg /setdcvalueindex $scheme $p.Sub $p.Guid $p.Stock 2>&1 | Out-Null
+        foreach ($p in $Script:PowerSettingsCatalog) {
+            if (-not $hw.IsAmdCpu -and $p.Key -in @("AMD_POWER_SLIDER", "MIN_AMD_SLIDER")) { continue }
+            if ($p.Scheme -eq "OverlayMin" -and $minMap.Count -eq 0) { continue }
+            $scheme = if ($p.Scheme -eq "OverlayMin") { $Script:OverlayMinScheme } else { $Script:BalancedScheme }
+            $rRes = Invoke-PowerCfgSafe @('/setdcvalueindex', $scheme, $p.Sub, $p.Guid, "$($p.Stock)")
+            if ($rRes.ExitCode -eq 0) {
+                $restored++
+            } else {
+                $msg = ($rRes.Lines -join ' ').Trim()
+                $warnings += "Power revert $($p.Key): $msg"
+                Write-ThinkBookLog "WARN" "Power revert $($p.Key) failed: $msg"
             }
-            powercfg /setactive $Script:BalancedScheme 2>&1 | Out-Null
-            $restored++
-        } catch {
-            $warnings += "Power plan revert: $($_.Exception.Message)"
         }
+        [void](Invoke-PowerCfgSafe @('/setactive', $Script:BalancedScheme))
     } else {
         $restored++
     }
@@ -953,11 +995,40 @@ function Invoke-OmakaseRevert {
             $warnings += "Startup revert: $($_.Exception.Message)"
         }
     }
+    $wakeBackup = Join-Path $Script:BackupDir "before-wake.json"
+    if ((Test-Path $wakeBackup) -and -not $DryRun) {
+        try {
+            foreach ($dev in @(Get-Content $wakeBackup -Raw | ConvertFrom-Json)) {
+                if (-not [string]::IsNullOrWhiteSpace($dev)) {
+                    $wRes = Invoke-PowerCfgSafe @('/deviceenablewake', "$dev")
+                    if ($wRes.ExitCode -eq 0) { $restored++ }
+                }
+            }
+        } catch {
+            $warnings += "Wake revert: $($_.Exception.Message)"
+        }
+    }
 
     Invoke-Progress $ProgressCallback 75 "Restoring UI, browser & desktop defaults..."
     foreach ($pol in $Script:HklmPolicies) {
         if (-not $DryRun) {
-            Remove-ItemProperty -Path $pol.Path -Name $pol.Name -ErrorAction SilentlyContinue
+            $rv = Get-RegistryPropertyValue -Path $pol.Path -Name $pol.Name
+            if ($rv.Exists) {
+                Remove-ItemProperty -Path $pol.Path -Name $pol.Name -ErrorAction SilentlyContinue
+                $restored++
+            }
+        }
+    }
+    if (-not $DryRun) {
+        foreach ($pk in @("HKLM:\SOFTWARE\Policies\Google\Chrome", "HKLM:\SOFTWARE\Policies\Google", "HKLM:\SOFTWARE\Policies\Microsoft\Edge")) {
+            if (Test-Path $pk) {
+                try {
+                    $item = Get-Item $pk -ErrorAction Stop
+                    if ($item.Property.Count -eq 0 -and $item.SubKeyCount -eq 0) {
+                        Remove-Item -Path $pk -ErrorAction SilentlyContinue
+                    }
+                } catch { }
+            }
         }
     }
     $hkcuPath = Join-Path $Script:BackupDir "hkcu-backup.json"

@@ -141,7 +141,7 @@ function Start-ThinkBookUtil {
 
                 <StackPanel DockPanel.Dock="Bottom">
                     <TextBlock Text="Zero third-party drivers" FontSize="11" Foreground="#4B5563"/>
-                    <TextBlock x:Name="TxtVersion" Text="v1.0.0 | MIT License" FontSize="11" Foreground="#4B5563" Margin="0,2,0,0"/>
+                    <TextBlock x:Name="TxtVersion" Text="v1.0.1 | MIT License" FontSize="11" Foreground="#4B5563" Margin="0,2,0,0"/>
                 </StackPanel>
             </DockPanel>
         </Border>
@@ -292,7 +292,7 @@ function Start-ThinkBookUtil {
 
 # --- Config.ps1 ---
 $Script:AppName        = "ThinkBookUtil"
-$Script:AppVersion     = "1.0.0"
+$Script:AppVersion     = "1.0.1"
 $Script:TargetHardware = "ThinkPad T14s Gen 1 AMD (Ryzen 5 PRO 4650U)"
 
 $Script:RepoSlug = "frinkdonat/ThinkBookUtil"
@@ -342,7 +342,7 @@ $Script:PowerSettingsCatalog = @(
     # --- Tab 2: Sleep & Radio ---
     @{ Key="CONNECTIVITYINSTANDBY"; Scheme="Balanced"; Tab="Sleep & Radio"; Group="Modern Standby & Hibernate"; Title="Network During Modern Standby"; Friendly="Disables Wi-Fi polling during sleep (0) to eliminate standby drain"; Sub="fea3413e-7e05-4911-9a71-700331f1c294"; Guid="f15576e8-98b7-4186-b944-eafa664402d9"; Target=0; Stock=2; Unit="" },
     @{ Key="DISCONNECTEDSTANDBYMODE"; Scheme="Balanced"; Tab="Sleep & Radio"; Group="Modern Standby & Hibernate"; Title="Disconnected Standby Mode"; Friendly="Uses Aggressive (1) deep hardware sleep when lid is closed"; Sub="fea3413e-7e05-4911-9a71-700331f1c294"; Guid="68afb2d9-ee95-47a8-8f50-4115088073b1"; Target=1; Stock=0; Unit="" },
-    @{ Key="HIBERNATEIDLE"; Scheme="Balanced"; Tab="Sleep & Radio"; Group="Modern Standby & Hibernate"; Title="Auto-Hibernate Timeout"; Friendly="Transitions from Modern Standby to 0%-drain Hibernate after 30 minutes"; Sub="238c9fa8-0aad-41ed-83f4-97be242c8f20"; Guid="9d7815a6-7ee4-497e-8888-515a05f02364"; Target=1800; Stock=0x7fffffff; Unit="sec" },
+    @{ Key="HIBERNATEIDLE"; Scheme="Balanced"; Tab="Sleep & Radio"; Group="Modern Standby & Hibernate"; Title="Auto-Hibernate Timeout"; Friendly="Transitions from Modern Standby to 0%-drain Hibernate after 30 minutes"; Sub="238c9fa8-0aad-41ed-83f4-97be242c8f20"; Guid="9d7815a6-7ee4-497e-8888-515a05f02364"; Target=1800; Stock=0; Unit="sec" },
     @{ Key="STANDBYBUDGETPERCENT"; Scheme="Balanced"; Tab="Sleep & Radio"; Group="Modern Standby & Hibernate"; Title="Adaptive Standby Drain Cap"; Friendly="Forces auto-hibernate if sleep ever uses more than 2% battery"; Sub="8619b916-e004-4dd8-9b66-dae86f806698"; Guid="9fe527be-1b70-48da-930d-7bcf17b44990"; Target=2; Stock=5; Unit="%" },
     @{ Key="WIRELESS_PSM"; Scheme="Balanced"; Tab="Sleep & Radio"; Group="Radio, Storage & Display"; Title="Wireless Adapter Power Saving"; Friendly="Sets Wi-Fi power saving to Maximum (3) on battery"; Sub="19cbb8fa-5279-450e-9fac-8a3d5fedd0c1"; Guid="12bbebe6-58d6-4636-95bb-3217ef867c1a"; Target=3; Stock=2; Unit="" },
     @{ Key="USB3_LPM"; Scheme="Balanced"; Tab="Sleep & Radio"; Group="Radio, Storage & Display"; Title="USB 3 Link Power Management"; Friendly="Uses Maximum Power Savings (3) for idle USB ports/controllers"; Sub="2a737441-1930-4402-8d77-b2bebba308a3"; Guid="d4e98f31-5ffe-4ce1-be31-1b38b384c009"; Target=3; Stock=2; Unit="" },
@@ -452,8 +452,29 @@ function Write-ThinkBookLog {
 
 function ConvertTo-RegDWord {
     param([Parameter(Mandatory)][object]$Value)
-    $u = [uint32]$Value
+    $i64 = [int64]$Value
+    if ($i64 -lt 0) { return [int32]$i64 }
+    $u = [uint32]$i64
     return [BitConverter]::ToInt32([BitConverter]::GetBytes($u), 0)
+}
+
+function Invoke-PowerCfgSafe {
+    param([Parameter(Mandatory)][string[]]$Arguments)
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $lines = @(& powercfg @Arguments 2>&1 | ForEach-Object { "$_" })
+        return [PSCustomObject]@{ ExitCode = $LASTEXITCODE; Lines = $lines }
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+}
+
+function Get-WakeArmedDevices {
+    $res = Invoke-PowerCfgSafe @('/devicequery', 'wake_armed')
+    if ($res.ExitCode -ne 0) { return @() }
+    $devs = @($res.Lines | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -ne 'NONE' })
+    return $devs
 }
 
 function Get-HardwareGuard {
@@ -525,21 +546,15 @@ function Test-ServiceOptimal {
 function Get-PowerSchemeDcMap {
     param([string]$SchemeGuid)
     $map = @{}
-    $prevEap = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    try {
-        $lines = & powercfg /qh $SchemeGuid 2>$null
-        if ($LASTEXITCODE -ne 0) { return $map }
-        $curGuid = $null
-        foreach ($line in $lines) {
-            if ($line -match 'Power Setting GUID:\s*([0-9a-fA-F-]{36})') {
-                $curGuid = $Matches[1].ToLowerInvariant()
-            } elseif ($curGuid -and $line -match 'Current DC Power Setting Index:\s*0x([0-9a-fA-F]+)') {
-                $map[$curGuid] = [Convert]::ToInt64($Matches[1], 16)
-            }
+    $res = Invoke-PowerCfgSafe @('/qh', $SchemeGuid)
+    if ($res.ExitCode -ne 0) { return $map }
+    $curGuid = $null
+    foreach ($line in $res.Lines) {
+        if ($line -match 'Power Setting GUID:\s*([0-9a-fA-F-]{36})') {
+            $curGuid = $Matches[1].ToLowerInvariant()
+        } elseif ($curGuid -and $line -match 'Current DC Power Setting Index:\s*0x([0-9a-fA-F]+)') {
+            $map[$curGuid] = [Convert]::ToInt64($Matches[1], 16)
         }
-    } finally {
-        $ErrorActionPreference = $prevEap
     }
     return $map
 }
@@ -777,11 +792,8 @@ function Get-SystemAudit {
     }
 
     # 3. Wake-armed devices
-    $prevEap = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    $wakeOut = ((& powercfg /devicequery wake_armed 2>&1) | ForEach-Object { "$_" }) -join '; '
-    $ErrorActionPreference = $prevEap
-    $wakeOk = ($wakeOut -match 'NONE')
+    $wakeDevs = @(Get-WakeArmedDevices)
+    $wakeOk = ($wakeDevs.Count -eq 0)
     $items += [PSCustomObject]@{
         Tab             = "Sleep & Radio"
         Group           = "Wake Hygiene"
@@ -789,7 +801,7 @@ function Get-SystemAudit {
         FriendlySummary = "Ensures no USB/network device can silently wake the laptop in your bag"
         TechnicalDetail = "powercfg /devicequery wake_armed"
         Expected        = "NONE"
-        Actual          = $wakeOut.Trim()
+        Actual          = $(if ($wakeOk) { "NONE" } else { $wakeDevs -join '; ' })
         Status          = $(if ($wakeOk) { "Optimal" } else { "Drifted" })
     }
 
@@ -915,7 +927,7 @@ function Save-MergedBackups {
     # Informational snapshot only; Revert restores verified Stock values from Config.ps1
     $powBackup = Join-Path $Script:BackupDir "pre-thinkbookutil-snapshot.pow"
     if (-not (Test-Path $powBackup)) {
-        powercfg /export "$powBackup" $Script:BalancedScheme 2>&1 | Out-Null
+        [void](Invoke-PowerCfgSafe @('/export', "$powBackup", $Script:BalancedScheme))
     }
 
     # Merge Services backup
@@ -1015,6 +1027,15 @@ function Save-MergedBackups {
         [PSCustomObject]@{ Path = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run"; Name = "Logitech Download Assistant"; Value = $logi.Value } |
             ConvertTo-Json -Depth 3 | Out-File -FilePath $runBackup -Encoding UTF8
     }
+
+    # Wake-armed devices backup
+    $wakeBackup = Join-Path $Script:BackupDir "before-wake.json"
+    if (-not (Test-Path $wakeBackup)) {
+        $wakeDevs = @(Get-WakeArmedDevices)
+        if ($wakeDevs.Count -gt 0) {
+            ConvertTo-Json -InputObject @($wakeDevs) -Depth 2 | Out-File -FilePath $wakeBackup -Encoding UTF8
+        }
+    }
 }
 
 function Invoke-OmakaseApply {
@@ -1073,25 +1094,21 @@ function Invoke-OmakaseApply {
             continue
         }
         if (-not $DryRun) {
-            $prevEap = $ErrorActionPreference
-            $ErrorActionPreference = 'Continue'
-            try {
-                $out = & powercfg /setdcvalueindex $scheme $p.Sub $p.Guid $p.Target 2>&1
-                if ($LASTEXITCODE -ne 0) { throw (($out | ForEach-Object { "$_" }) -join ' ') }
+            $pRes = Invoke-PowerCfgSafe @('/setdcvalueindex', $scheme, $p.Sub, $p.Guid, "$($p.Target)")
+            if ($pRes.ExitCode -eq 0) {
                 $applied++; $changedPower = $true
                 Write-ThinkBookLog "APPLY" "Power $($p.Scheme)::$($p.Key) -> $($p.Target)"
-            } catch {
-                $warnings += "Power $($p.Key): $($_.Exception.Message)"
-                Write-ThinkBookLog "WARN" "Power $($p.Key) failed: $($_.Exception.Message)"
-            } finally {
-                $ErrorActionPreference = $prevEap
+            } else {
+                $msg = ($pRes.Lines -join ' ').Trim()
+                $warnings += "Power $($p.Key): $msg"
+                Write-ThinkBookLog "WARN" "Power $($p.Key) failed: $msg"
             }
         } else {
             $applied++
         }
     }
     if (-not $DryRun -and $changedPower) {
-        powercfg /setactive $Script:BalancedScheme 2>&1 | Out-Null
+        [void](Invoke-PowerCfgSafe @('/setactive', $Script:BalancedScheme))
     }
 
     Invoke-Progress $ProgressCallback 40 "Setting bloat & telemetry services to on-demand..."
@@ -1185,6 +1202,27 @@ function Invoke-OmakaseApply {
             }
         } else {
             $applied++
+        }
+    }
+
+    $wakeDevs = @(Get-WakeArmedDevices | Where-Object { $_ -notmatch 'ACPI|Lid|Power Button|Sleep Button' })
+    if ($wakeDevs.Count -eq 0) {
+        $skipped++
+    } else {
+        foreach ($dev in $wakeDevs) {
+            if (-not $DryRun) {
+                $wRes = Invoke-PowerCfgSafe @('/devicedisablewake', $dev)
+                if ($wRes.ExitCode -eq 0) {
+                    $applied++
+                    Write-ThinkBookLog "APPLY" "Disabled wake-armed device: $dev"
+                } else {
+                    $msg = ($wRes.Lines -join ' ').Trim()
+                    $warnings += "Wake $dev`: $msg"
+                    Write-ThinkBookLog "WARN" "Disable wake failed ($dev): $msg"
+                }
+            } else {
+                $applied++
+            }
         }
     }
 
@@ -1292,18 +1330,22 @@ function Invoke-OmakaseRevert {
 
     Invoke-Progress $ProgressCallback 15 "Restoring verified Windows stock power plan values..."
     $hw = Get-HardwareGuard
+    $minMap = Get-PowerSchemeDcMap -SchemeGuid $Script:OverlayMinScheme
     if (-not $DryRun) {
-        try {
-            foreach ($p in $Script:PowerSettingsCatalog) {
-                if (-not $hw.IsAmdCpu -and $p.Key -in @("AMD_POWER_SLIDER", "MIN_AMD_SLIDER")) { continue }
-                $scheme = if ($p.Scheme -eq "OverlayMin") { $Script:OverlayMinScheme } else { $Script:BalancedScheme }
-                powercfg /setdcvalueindex $scheme $p.Sub $p.Guid $p.Stock 2>&1 | Out-Null
+        foreach ($p in $Script:PowerSettingsCatalog) {
+            if (-not $hw.IsAmdCpu -and $p.Key -in @("AMD_POWER_SLIDER", "MIN_AMD_SLIDER")) { continue }
+            if ($p.Scheme -eq "OverlayMin" -and $minMap.Count -eq 0) { continue }
+            $scheme = if ($p.Scheme -eq "OverlayMin") { $Script:OverlayMinScheme } else { $Script:BalancedScheme }
+            $rRes = Invoke-PowerCfgSafe @('/setdcvalueindex', $scheme, $p.Sub, $p.Guid, "$($p.Stock)")
+            if ($rRes.ExitCode -eq 0) {
+                $restored++
+            } else {
+                $msg = ($rRes.Lines -join ' ').Trim()
+                $warnings += "Power revert $($p.Key): $msg"
+                Write-ThinkBookLog "WARN" "Power revert $($p.Key) failed: $msg"
             }
-            powercfg /setactive $Script:BalancedScheme 2>&1 | Out-Null
-            $restored++
-        } catch {
-            $warnings += "Power plan revert: $($_.Exception.Message)"
         }
+        [void](Invoke-PowerCfgSafe @('/setactive', $Script:BalancedScheme))
     } else {
         $restored++
     }
@@ -1376,11 +1418,40 @@ function Invoke-OmakaseRevert {
             $warnings += "Startup revert: $($_.Exception.Message)"
         }
     }
+    $wakeBackup = Join-Path $Script:BackupDir "before-wake.json"
+    if ((Test-Path $wakeBackup) -and -not $DryRun) {
+        try {
+            foreach ($dev in @(Get-Content $wakeBackup -Raw | ConvertFrom-Json)) {
+                if (-not [string]::IsNullOrWhiteSpace($dev)) {
+                    $wRes = Invoke-PowerCfgSafe @('/deviceenablewake', "$dev")
+                    if ($wRes.ExitCode -eq 0) { $restored++ }
+                }
+            }
+        } catch {
+            $warnings += "Wake revert: $($_.Exception.Message)"
+        }
+    }
 
     Invoke-Progress $ProgressCallback 75 "Restoring UI, browser & desktop defaults..."
     foreach ($pol in $Script:HklmPolicies) {
         if (-not $DryRun) {
-            Remove-ItemProperty -Path $pol.Path -Name $pol.Name -ErrorAction SilentlyContinue
+            $rv = Get-RegistryPropertyValue -Path $pol.Path -Name $pol.Name
+            if ($rv.Exists) {
+                Remove-ItemProperty -Path $pol.Path -Name $pol.Name -ErrorAction SilentlyContinue
+                $restored++
+            }
+        }
+    }
+    if (-not $DryRun) {
+        foreach ($pk in @("HKLM:\SOFTWARE\Policies\Google\Chrome", "HKLM:\SOFTWARE\Policies\Google", "HKLM:\SOFTWARE\Policies\Microsoft\Edge")) {
+            if (Test-Path $pk) {
+                try {
+                    $item = Get-Item $pk -ErrorAction Stop
+                    if ($item.Property.Count -eq 0 -and $item.SubKeyCount -eq 0) {
+                        Remove-Item -Path $pk -ErrorAction SilentlyContinue
+                    }
+                } catch { }
+            }
         }
     }
     $hkcuPath = Join-Path $Script:BackupDir "hkcu-backup.json"
@@ -1447,6 +1518,7 @@ if ($env:THINKBOOKUTIL_HEADLESS -eq "1") { $HeadlessTest = $true }
 function Invoke-SelfRelaunch {
     param([switch]$Elevate, [switch]$StageOnly)
     $targetPath = if ($Script:SelfCompiledPath) { $Script:SelfCompiledPath } elseif ($PSCommandPath) { $PSCommandPath } else { $null }
+    $createdStage = $false
     if ((-not $targetPath -or $StageOnly) -and (Get-Command Start-ThinkBookUtil -ErrorAction SilentlyContinue)) {
         $elevDir = Join-Path $env:LOCALAPPDATA "ThinkBookUtil"
         New-Item -ItemType Directory -Force -Path $elevDir | Out-Null
@@ -1454,16 +1526,24 @@ function Invoke-SelfRelaunch {
         $fnBody = (Get-Command Start-ThinkBookUtil).Definition
         $staged = "function Start-ThinkBookUtil {`r`n$fnBody`r`n}`r`nStart-ThinkBookUtil"
         [System.IO.File]::WriteAllText($targetPath, $staged, [System.Text.UTF8Encoding]::new($false))
+        $createdStage = $true
     }
     if ($StageOnly) { return $targetPath }
     if (-not $targetPath) { return $false }
     $argList = @("-STA", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", "`"$targetPath`"")
-    if ($Elevate) {
-        Start-Process -FilePath "powershell.exe" -ArgumentList $argList -Verb RunAs
-    } else {
-        Start-Process -FilePath "powershell.exe" -ArgumentList $argList
+    try {
+        if ($Elevate) {
+            Start-Process -FilePath "powershell.exe" -ArgumentList $argList -Verb RunAs
+        } else {
+            Start-Process -FilePath "powershell.exe" -ArgumentList $argList
+        }
+        return $true
+    } catch {
+        if ($createdStage -and $targetPath -and (Test-Path $targetPath)) {
+            Remove-Item -Path $targetPath -Force -ErrorAction SilentlyContinue
+        }
+        return $false
     }
-    return $true
 }
 
 # Clean up any temporary elevation wrapper after startup
@@ -1748,7 +1828,7 @@ $ctrl.BtnElevate.Add_Click({
     if (Invoke-SelfRelaunch -Elevate) {
         $window.Close()
     } else {
-        [System.Windows.MessageBox]::Show("Please run PowerShell as Administrator and re-run the command.", "ThinkBookUtil", "OK", "Information") | Out-Null
+        $ctrl.TxtStatus.Text = "Elevation canceled - staying in read-only preview mode."
     }
 })
 
@@ -1772,17 +1852,27 @@ $ctrl.BtnApplyOmakase.Add_Click({
     }
 
     $preview = Invoke-OmakaseApply -DryRun
-    $conf = [System.Windows.MessageBox]::Show(
-        "$($preview.Applied) setting(s) will be updated ($($preview.Skipped) already optimal).`r`n`r`nBackups are stored in:`r`n$($Script:BackupDir)`r`n`r`nYou can undo everything anytime with 'Revert All to Stock'. Proceed?",
-        "Confirm Omakase Apply",
-        [System.Windows.MessageBoxButton]::YesNo,
-        [System.Windows.MessageBoxImage]::Question,
-        [System.Windows.MessageBoxResult]::No
-    )
-    if ($conf -ne [System.Windows.MessageBoxResult]::Yes) { return }
+    $driftedBios = @($Script:LastAudit.Items | Where-Object { -not $_.AuditOnly -and $_.BiosKey -and $_.Status -eq "Drifted" })
+
+    if ($preview.Applied -eq 0 -and $driftedBios.Count -eq 0) {
+        Update-AuditUI
+        Update-TelemetryUI -RefreshSleep
+        [System.Windows.MessageBox]::Show("All $($Script:LastAudit.TotalChecked) settings are already optimal - no changes needed!", "ThinkBookUtil", "OK", "Information") | Out-Null
+        return
+    }
+
+    if ($preview.Applied -gt 0) {
+        $conf = [System.Windows.MessageBox]::Show(
+            "$($preview.Applied) setting(s) will be updated ($($preview.Skipped) already optimal).`r`n`r`nBackups are stored in:`r`n$($Script:BackupDir)`r`n`r`nYou can undo everything anytime with 'Revert All to Stock'. Proceed?",
+            "Confirm Omakase Apply",
+            [System.Windows.MessageBoxButton]::YesNo,
+            [System.Windows.MessageBoxImage]::Question,
+            [System.Windows.MessageBoxResult]::No
+        )
+        if ($conf -ne [System.Windows.MessageBoxResult]::Yes) { return }
+    }
 
     $includeBios = $false
-    $driftedBios = @($Script:LastAudit.Items | Where-Object { -not $_.AuditOnly -and $_.BiosKey -and $_.Status -eq "Drifted" })
     if ($driftedBios.Count -gt 0) {
         $biosList = ($driftedBios | ForEach-Object { "- $($_.Title): $($_.Actual) -> $($_.Expected)" }) -join "`r`n"
         $bAns = [System.Windows.MessageBox]::Show(
@@ -1794,6 +1884,8 @@ $ctrl.BtnApplyOmakase.Add_Click({
         )
         $includeBios = ($bAns -eq [System.Windows.MessageBoxResult]::Yes)
     }
+
+    if ($preview.Applied -eq 0 -and -not $includeBios) { return }
 
     $ctrl.BtnApplyOmakase.IsEnabled = $false
     $ctrl.BtnRevertAll.IsEnabled = $false
@@ -1807,9 +1899,10 @@ $ctrl.BtnApplyOmakase.Add_Click({
         Update-AuditUI
         Update-TelemetryUI -RefreshSleep
         $warnNote = if ($res.Warnings.Count -gt 0) { "`r`nWarnings ($($res.Warnings.Count)): see $($res.LogPath)" } else { "" }
+        $tipNote  = if ($res.Applied -gt 0) { "`r`n`r`nTip: Sign out or restart Windows once so File Explorer, touchpad, and any BIOS changes take full effect." } else { "" }
         $ctrl.TxtStatus.Text = "Applied: $($res.Applied) | Skipped: $($res.Skipped) | Warnings: $($res.Warnings.Count) | Backups: $($Script:BackupDir)"
         [System.Windows.MessageBox]::Show(
-            "MacBook Mode Omakase complete!`r`n`r`nScore: $($Script:LastAudit.OptimalCount)/$($Script:LastAudit.TotalChecked) optimal`r`nApplied: $($res.Applied) | Already Optimal: $($res.Skipped)$warnNote",
+            "MacBook Mode Omakase complete!`r`n`r`nScore: $($Script:LastAudit.OptimalCount)/$($Script:LastAudit.TotalChecked) optimal`r`nApplied: $($res.Applied) | Already Optimal: $($res.Skipped)$warnNote$tipNote",
             "ThinkBookUtil",
             "OK",
             "Information"
@@ -1846,8 +1939,9 @@ $ctrl.BtnRevertAll.Add_Click({
         }
         Update-AuditUI
         Update-TelemetryUI -RefreshSleep
+        $warnNote = if ($res.Warnings.Count -gt 0) { "`r`nWarnings ($($res.Warnings.Count)): see $($res.LogPath)" } else { "" }
         $ctrl.TxtStatus.Text = "Reverted: $($res.Restored) | Warnings: $($res.Warnings.Count)"
-        [System.Windows.MessageBox]::Show("Original backed-up settings restored ($($res.Restored) items).", "ThinkBookUtil", "OK", "Information") | Out-Null
+        [System.Windows.MessageBox]::Show("Original backed-up settings restored ($($res.Restored) items).$warnNote`r`n`r`nTip: Sign out or restart Windows once for all Explorer/touchpad defaults to settle.", "ThinkBookUtil", "OK", "Information") | Out-Null
     } catch {
         [System.Windows.MessageBox]::Show("Error reverting: $($_.Exception.Message)", "ThinkBookUtil Error", "OK", "Error") | Out-Null
     } finally {
@@ -1878,7 +1972,9 @@ $timer.Interval = [TimeSpan]::FromSeconds(5)
 $timer.Add_Tick({
     if ($window.WindowState -eq [System.Windows.WindowState]::Minimized -or -not $window.IsVisible) { return }
     $Script:TickCounter++
-    Update-TelemetryUI -SkipTopProcess:($Script:TickCounter % 3 -ne 0)
+    try {
+        Update-TelemetryUI -SkipTopProcess:($Script:TickCounter % 3 -ne 0)
+    } catch { }
 })
 $timer.Start()
 

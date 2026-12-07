@@ -70,9 +70,21 @@ foreach ($prot in $Script:ProtectedLenovoServices) {
     }
 }
 
-# Unsigned 32-bit DWORD conversion
+# Signed and unsigned 32-bit DWORD conversion
 $dw = ConvertTo-RegDWord 4294967295
 Assert-True ($dw -eq -1 -and $dw.GetType().Name -eq "Int32") "ConvertTo-RegDWord(4294967295) -> -1 (Int32)"
+$dwNeg = ConvertTo-RegDWord -1
+Assert-True ($dwNeg -eq -1 -and $dwNeg.GetType().Name -eq "Int32") "ConvertTo-RegDWord(-1) -> -1 (Int32)"
+
+# HIBERNATEIDLE stock equals 0 (Windows Balanced Never)
+$hibItem = $Script:PowerSettingsCatalog | Where-Object { $_.Key -eq "HIBERNATEIDLE" } | Select-Object -First 1
+Assert-True ($null -ne $hibItem -and $hibItem.Stock -eq 0) "HIBERNATEIDLE Stock is 0 (Never)"
+
+# Safe powercfg and wake_armed helpers
+$pcRes = Invoke-PowerCfgSafe @('/getactivescheme')
+Assert-True ($pcRes.ExitCode -eq 0 -and $pcRes.Lines.Count -ge 1) "Invoke-PowerCfgSafe(/getactivescheme) succeeded"
+$wakeList = @(Get-WakeArmedDevices)
+Assert-True ($null -ne $wakeList) "Get-WakeArmedDevices executed cleanly (count=$($wakeList.Count))"
 
 # Self-healing service detection
 Assert-True (Test-SelfHealingService "edgeupdate") "Test-SelfHealingService detects edgeupdate"
@@ -125,6 +137,14 @@ if (Test-Path (Join-Path $Script:BackupDir "hkcu-backup.json")) {
     Assert-True ($revDry.Warnings.Count -eq 0) "Invoke-OmakaseRevert -DryRun had 0 warnings (Restored=$($revDry.Restored))"
 } else {
     Assert-True ($revDry.Warnings.Count -eq 4 -and $revDry.Restored -eq 1) "Invoke-OmakaseRevert -DryRun cleanly warned on missing backups (Warnings=$($revDry.Warnings.Count))"
+}
+$savedBackupDir = $Script:BackupDir
+try {
+    $Script:BackupDir = Join-Path $env:TEMP ("tbu-empty-backups-" + [Guid]::NewGuid().ToString("N"))
+    $revEmptyDry = Invoke-OmakaseRevert -DryRun
+    Assert-True ($revEmptyDry.Warnings.Count -eq 4 -and $revEmptyDry.Restored -eq 1) "Simulated empty backup dir Revert -DryRun warned cleanly (Warnings=$($revEmptyDry.Warnings.Count))"
+} finally {
+    $Script:BackupDir = $savedBackupDir
 }
 
 Write-Host "`n=== 8. Local backup JSON integrity (if present) ==="
