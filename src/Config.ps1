@@ -5,7 +5,7 @@
 #>
 
 $Script:AppName        = "ThinkBookUtil"
-$Script:AppVersion     = "1.0.1"
+$Script:AppVersion     = "1.0.2"
 $Script:TargetHardware = "ThinkPad T14s Gen 1 AMD (Ryzen 5 PRO 4650U)"
 
 $Script:RepoSlug = "frinkdonat/ThinkBookUtil"

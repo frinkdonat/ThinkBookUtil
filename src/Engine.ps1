@@ -78,18 +78,6 @@ function Get-HardwareGuard {
     }
 }
 
-function Get-ActiveWifiAdapterName {
-    try {
-        $cands = @(Get-NetAdapter -ErrorAction Stop |
-            Where-Object { ($_.InterfaceDescription -match 'Wi-Fi|Wireless|AX200|AX210|WLAN' -or $_.Name -match 'Wi-Fi|WLAN') -and $_.InterfaceDescription -notmatch 'Virtual|Direct|Bluetooth' })
-        $up = @($cands | Where-Object { $_.Status -eq 'Up' }) | Select-Object -First 1
-        if ($up) { return $up.Name }
-        $any = $cands | Select-Object -First 1
-        if ($any) { return $any.Name }
-    } catch { }
-    return "Wi-Fi"
-}
-
 function Get-ActiveWifiRegKey {
     $keys = @(Get-ChildItem "HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}" -ErrorAction SilentlyContinue |
         ForEach-Object {
@@ -102,6 +90,81 @@ function Get-ActiveWifiRegKey {
     if (-not $best) { $best = $keys | Where-Object { $_.Desc -match 'Wi-Fi|Wireless|WLAN' } | Select-Object -First 1 }
     if ($best) { return $best.Key }
     return $null
+}
+
+function Get-ActiveWifiAdapterName {
+    param($WifiRegKey = $null)
+    try {
+        if (-not $WifiRegKey) { $WifiRegKey = Get-ActiveWifiRegKey }
+        if ($WifiRegKey) {
+            $wp = Get-ItemProperty $WifiRegKey.PSPath -ErrorAction SilentlyContinue
+            if ($wp -and $wp.NetCfgInstanceId) {
+                $connPath = "HKLM:\SYSTEM\CurrentControlSet\Control\Network\{4D36E972-E325-11CE-BFC1-08002BE10318}\$($wp.NetCfgInstanceId)\Connection"
+                $connName = (Get-ItemProperty $connPath -Name Name -ErrorAction SilentlyContinue).Name
+                if (-not [string]::IsNullOrWhiteSpace($connName)) { return [string]$connName }
+            }
+        }
+    } catch { }
+    try {
+        $cands = @(Get-NetAdapter -ErrorAction Stop |
+            Where-Object { ($_.InterfaceDescription -match 'Wi-Fi|Wireless|AX200|AX210|WLAN' -or $_.Name -match 'Wi-Fi|WLAN') -and $_.InterfaceDescription -notmatch 'Virtual|Direct|Bluetooth' })
+        $up = @($cands | Where-Object { $_.Status -eq 'Up' }) | Select-Object -First 1
+        if ($up) { return $up.Name }
+        $any = $cands | Select-Object -First 1
+        if ($any) { return $any.Name }
+    } catch { }
+    return "Wi-Fi"
+}
+
+function Get-WifiAdvancedValueMap {
+    param([string]$AdapterName, $WifiRegKey = $null)
+    $map = @{}
+    if (-not $WifiRegKey) { $WifiRegKey = Get-ActiveWifiRegKey }
+    $wp = if ($WifiRegKey) { Get-ItemProperty $WifiRegKey.PSPath -ErrorAction SilentlyContinue } else { $null }
+    foreach ($w in $Script:WifiAdvancedTargets) {
+        if ($wp) {
+            if ($wp.PSObject.Properties.Name -contains $w.Keyword) {
+                $map[$w.Keyword] = [string]$wp.($w.Keyword)
+            }
+        } else {
+            $prop = Get-NetAdapterAdvancedProperty -Name $AdapterName -RegistryKeyword $w.Keyword -ErrorAction SilentlyContinue
+            if ($prop) {
+                $map[$w.Keyword] = ($prop.RegistryValue -join ',')
+            }
+        }
+    }
+    return $map
+}
+
+function Get-ScheduledTaskStateMap {
+    $map = @{}
+    $comOk = $false
+    try {
+        $ss = New-Object -ComObject Schedule.Service
+        $ss.Connect()
+        $comOk = $true
+        foreach ($t in $Script:TelemetryTasks) {
+            try {
+                $folder = $ss.GetFolder($t.Path.TrimEnd('\'))
+                $tk = $folder.GetTask($t.Name)
+                $stateStr = switch ([int]$tk.State) {
+                    1 { "Disabled" }
+                    2 { "Queued" }
+                    3 { "Ready" }
+                    4 { "Running" }
+                    default { "Unknown" }
+                }
+                $map["$($t.Path)$($t.Name)"] = $stateStr
+            } catch { }
+        }
+    } catch { }
+    if (-not $comOk) {
+        foreach ($t in $Script:TelemetryTasks) {
+            $st = Get-ScheduledTask -TaskPath $t.Path -TaskName $t.Name -ErrorAction SilentlyContinue
+            if ($st) { $map["$($t.Path)$($t.Name)"] = $st.State.ToString() }
+        }
+    }
+    return $map
 }
 
 function Test-SelfHealingService {
@@ -326,7 +389,10 @@ function Get-SystemAudit {
     $hw       = Get-HardwareGuard
     $balMap   = Get-PowerSchemeDcMap -SchemeGuid $Script:BalancedScheme
     $minMap   = Get-PowerSchemeDcMap -SchemeGuid $Script:OverlayMinScheme
-    $wifiName = Get-ActiveWifiAdapterName
+    $wifiKey  = Get-ActiveWifiRegKey
+    $wifiName = Get-ActiveWifiAdapterName -WifiRegKey $wifiKey
+    $wifiMap  = Get-WifiAdvancedValueMap -AdapterName $wifiName -WifiRegKey $wifiKey
+    $taskMap  = Get-ScheduledTaskStateMap
     $items    = @()
 
     # 1. Power & Sleep Settings
@@ -352,9 +418,8 @@ function Get-SystemAudit {
 
     # 2. Intel AX200 Radio Properties
     foreach ($w in $Script:WifiAdvancedTargets) {
-        $prop = Get-NetAdapterAdvancedProperty -Name $wifiName -RegistryKeyword $w.Keyword -ErrorAction SilentlyContinue
-        if (-not $prop) { continue }
-        $actual = ($prop.RegistryValue -join ',')
+        if (-not $wifiMap.ContainsKey($w.Keyword)) { continue }
+        $actual = $wifiMap[$w.Keyword]
         $ok = ($actual -eq $w.Target)
         $items += [PSCustomObject]@{
             Tab             = "Sleep & Radio"
@@ -408,17 +473,18 @@ function Get-SystemAudit {
 
     # 5. Telemetry Scheduled Tasks
     foreach ($t in $Script:TelemetryTasks) {
-        $st = Get-ScheduledTask -TaskPath $t.Path -TaskName $t.Name -ErrorAction SilentlyContinue
-        if (-not $st) { continue }
-        $ok = ($st.State -eq 'Disabled')
+        $tk = "$($t.Path)$($t.Name)"
+        if (-not $taskMap.ContainsKey($tk)) { continue }
+        $tState = $taskMap[$tk]
+        $ok = ($tState -eq 'Disabled')
         $items += [PSCustomObject]@{
             Tab             = "Debloat & Privacy"
             Group           = "Telemetry Tasks"
             Title           = $t.Title
             FriendlySummary = $t.Friendly
-            TechnicalDetail = "$($t.Path)$($t.Name)"
+            TechnicalDetail = $tk
             Expected        = "Disabled"
-            Actual          = $st.State.ToString()
+            Actual          = $tState
             Status          = $(if ($ok) { "Optimal" } else { "Drifted" })
         }
     }
@@ -538,21 +604,20 @@ function Save-MergedBackups {
             }
         } catch { }
     }
+    $taskStateMap = Get-ScheduledTaskStateMap
     foreach ($t in $Script:TelemetryTasks) {
         $key = "$($t.Path)$($t.Name)"
-        if (-not $seenTask.ContainsKey($key)) {
-            $obj = Get-ScheduledTask -TaskPath $t.Path -TaskName $t.Name -ErrorAction SilentlyContinue
-            if ($obj) {
-                $taskSnap += [PSCustomObject]@{ Path = $t.Path; Name = $t.Name; State = $obj.State.ToString() }
-                $seenTask[$key] = $true
-            }
+        if (-not $seenTask.ContainsKey($key) -and $taskStateMap.ContainsKey($key)) {
+            $taskSnap += [PSCustomObject]@{ Path = $t.Path; Name = $t.Name; State = $taskStateMap[$key] }
+            $seenTask[$key] = $true
         }
     }
     ConvertTo-Json -InputObject @($taskSnap) -Depth 3 | Out-File -FilePath $taskPath -Encoding UTF8
 
     # Merge Wi-Fi backup
-    $wifiName = Get-ActiveWifiAdapterName
     $wifiKey  = Get-ActiveWifiRegKey
+    $wifiName = Get-ActiveWifiAdapterName -WifiRegKey $wifiKey
+    $wifiMap  = Get-WifiAdvancedValueMap -AdapterName $wifiName -WifiRegKey $wifiKey
     $wifiPath = Join-Path $Script:BackupDir "before-wifi.json"
     $wVals = [ordered]@{}
     if (Test-Path $wifiPath) {
@@ -562,16 +627,8 @@ function Save-MergedBackups {
         } catch { }
     }
     foreach ($w in $Script:WifiAdvancedTargets) {
-        if (-not $wVals.Contains($w.Keyword)) {
-            $prop = Get-NetAdapterAdvancedProperty -Name $wifiName -RegistryKeyword $w.Keyword -ErrorAction SilentlyContinue
-            if ($prop) {
-                $wVals[$w.Keyword] = ($prop.RegistryValue -join ',')
-            } elseif ($wifiKey) {
-                $wp = Get-ItemProperty $wifiKey.PSPath -ErrorAction SilentlyContinue
-                if ($wp -and ($wp.PSObject.Properties.Name -contains $w.Keyword)) {
-                    $wVals[$w.Keyword] = $wp.($w.Keyword)
-                }
-            }
+        if (-not $wVals.Contains($w.Keyword) -and $wifiMap.ContainsKey($w.Keyword)) {
+            $wVals[$w.Keyword] = $wifiMap[$w.Keyword]
         }
     }
     $kp = if ($wifiKey) { $wifiKey.PSPath } else { "" }
@@ -732,10 +789,11 @@ function Invoke-OmakaseApply {
     }
 
     Invoke-Progress $ProgressCallback 55 "Disabling background telemetry scheduled tasks..."
+    $applyTaskMap = Get-ScheduledTaskStateMap
     foreach ($t in $Script:TelemetryTasks) {
-        $st = Get-ScheduledTask -TaskPath $t.Path -TaskName $t.Name -ErrorAction SilentlyContinue
-        if (-not $st) { continue }
-        if ($st.State -eq 'Disabled') { $skipped++; continue }
+        $tk = "$($t.Path)$($t.Name)"
+        if (-not $applyTaskMap.ContainsKey($tk)) { continue }
+        if ($applyTaskMap[$tk] -eq 'Disabled') { $skipped++; continue }
         if (-not $DryRun) {
             try {
                 Disable-ScheduledTask -TaskPath $t.Path -TaskName $t.Name -ErrorAction Stop | Out-Null
@@ -750,12 +808,12 @@ function Invoke-OmakaseApply {
     }
 
     Invoke-Progress $ProgressCallback 70 "Tuning Wi-Fi radio power save & wake hygiene (idempotent)..."
-    $wifiName = Get-ActiveWifiAdapterName
     $wifiKey  = Get-ActiveWifiRegKey
+    $wifiName = Get-ActiveWifiAdapterName -WifiRegKey $wifiKey
+    $applyWifiMap = Get-WifiAdvancedValueMap -AdapterName $wifiName -WifiRegKey $wifiKey
     foreach ($w in $Script:WifiAdvancedTargets) {
-        $prop = Get-NetAdapterAdvancedProperty -Name $wifiName -RegistryKeyword $w.Keyword -ErrorAction SilentlyContinue
-        if (-not $prop) { continue }
-        $cur = ($prop.RegistryValue -join ',')
+        if (-not $applyWifiMap.ContainsKey($w.Keyword)) { continue }
+        $cur = $applyWifiMap[$w.Keyword]
         if ($cur -eq $w.Target) {
             $skipped++
             continue

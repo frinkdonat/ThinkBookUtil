@@ -120,7 +120,7 @@
 
                 <StackPanel DockPanel.Dock="Bottom">
                     <TextBlock Text="Zero third-party drivers" FontSize="11" Foreground="#4B5563"/>
-                    <TextBlock x:Name="TxtVersion" Text="v1.0.1 | MIT License" FontSize="11" Foreground="#4B5563" Margin="0,2,0,0"/>
+                    <TextBlock x:Name="TxtVersion" Text="v1.0.2 | MIT License" FontSize="11" Foreground="#4B5563" Margin="0,2,0,0"/>
                 </StackPanel>
             </DockPanel>
         </Border>

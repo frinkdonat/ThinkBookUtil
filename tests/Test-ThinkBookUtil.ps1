@@ -102,6 +102,17 @@ if ($wk) {
 } else {
     Write-Host "  SKIP: No physical Wi-Fi registry key on this runner" -ForegroundColor DarkGray
 }
+$wNameFast = Get-ActiveWifiAdapterName -WifiRegKey $wk
+Assert-True (-not [string]::IsNullOrWhiteSpace($wNameFast)) "Get-ActiveWifiAdapterName returned '$wNameFast'"
+$wMap = Get-WifiAdvancedValueMap -AdapterName $wNameFast -WifiRegKey $wk
+Assert-True ($null -ne $wMap) "Get-WifiAdvancedValueMap succeeded (keys=$($wMap.Count))"
+
+# Fast COM task scheduler audit helper
+$tMap = Get-ScheduledTaskStateMap
+Assert-True ($null -ne $tMap) "Get-ScheduledTaskStateMap succeeded (tasks=$($tMap.Count))"
+foreach ($tv in $tMap.Values) {
+    Assert-True ($tv -in @('Disabled', 'Queued', 'Ready', 'Running', 'Unknown')) "Valid task state value: $tv"
+}
 
 Write-Host "`n=== 5. Elevation staging AST test & zero-local-file irm|iex simulation ==="
 $stageCmd = @"

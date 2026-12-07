@@ -446,11 +446,20 @@ $ctrl.BtnRevertAll.Add_Click({
     }
 })
 
-# Initial data bind
-Update-TelemetryUI -RefreshSleep
-Update-AuditUI
+# Lightweight 5-second telemetry timer; pauses when minimized, refreshes TopProcess every 15s
+$timer = New-Object System.Windows.Threading.DispatcherTimer
+$timer.Interval = [TimeSpan]::FromSeconds(5)
+$timer.Add_Tick({
+    if ($window.WindowState -eq [System.Windows.WindowState]::Minimized -or -not $window.IsVisible) { return }
+    $Script:TickCounter++
+    try {
+        Update-TelemetryUI -SkipTopProcess:($Script:TickCounter % 3 -ne 0)
+    } catch { }
+})
 
 if ($HeadlessTest) {
+    Update-TelemetryUI -RefreshSleep
+    Update-AuditUI
     if ($env:THINKBOOKUTIL_STAGE_ONLY -eq "1") {
         $stagedPath = Invoke-SelfRelaunch -StageOnly
         Write-Host "STAGED_PATH=$stagedPath"
@@ -462,17 +471,29 @@ if ($HeadlessTest) {
     return
 }
 
-# Lightweight 5-second telemetry timer; pauses when minimized, refreshes TopProcess every 15s
-$timer = New-Object System.Windows.Threading.DispatcherTimer
-$timer.Interval = [TimeSpan]::FromSeconds(5)
-$timer.Add_Tick({
-    if ($window.WindowState -eq [System.Windows.WindowState]::Minimized -or -not $window.IsVisible) { return }
-    $Script:TickCounter++
-    try {
-        Update-TelemetryUI -SkipTopProcess:($Script:TickCounter % 3 -ne 0)
-    } catch { }
+# Paint window immediately before running initial audit
+$ctrl.BtnApplyOmakase.IsEnabled = $false
+$ctrl.BtnRevertAll.IsEnabled = $false
+$ctrl.TxtStatus.Text = "Scanning ThinkPad hardware & telemetry..."
+$ctrl.ProgressBarMain.IsIndeterminate = $true
+
+$window.Add_ContentRendered({
+    $window.Dispatcher.BeginInvoke([Action]{
+        try {
+            Update-TelemetryUI -RefreshSleep
+            Update-AuditUI
+            $ctrl.TxtStatus.Text = "Ready | Backups: $($Script:BackupDir)"
+        } catch {
+            $ctrl.TxtStatus.Text = "Scan warning: $($_.Exception.Message)"
+        } finally {
+            $ctrl.ProgressBarMain.IsIndeterminate = $false
+            $ctrl.ProgressBarMain.Value = 0
+            $ctrl.BtnApplyOmakase.IsEnabled = $true
+            $ctrl.BtnRevertAll.IsEnabled = $true
+            $timer.Start()
+        }
+    }, [System.Windows.Threading.DispatcherPriority]::Background) | Out-Null
 })
-$timer.Start()
 
 $window.Add_Closed({ $timer.Stop() })
 [void]$window.ShowDialog()
