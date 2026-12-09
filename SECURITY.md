@@ -9,7 +9,7 @@ irm https://raw.githubusercontent.com/frinkdonat/ThinkBookUtil/main/dist/ThinkBo
 
 ## Safety Guarantees
 * **Zero third-party drivers or binaries:** Uses only built-in Windows PowerShell APIs (`powercfg`, Registry/Policies, Scheduled Tasks, `NetAdapter`) and Lenovo's official `root\wmi:Lenovo_BiosSetting` WMI provider.
-* **No silent firmware writes:** Lenovo BIOS power toggles (`AlwaysOnUSB`, `WakeOnLAN`) require explicit user confirmation in a dedicated prompt.
+* **No silent firmware writes:** Lenovo BIOS power toggles (`AlwaysOnUSB`, `ChargeInBatteryMode`, `WakeOnLAN`) require explicit user confirmation in a dedicated prompt.
 * **Full reversibility:** All modified settings are backed up safely under `%LOCALAPPDATA%\ThinkBookUtil\backups\` before changes are applied, and can be restored with **Revert All to Stock**.
 
 ## Reporting a Vulnerability

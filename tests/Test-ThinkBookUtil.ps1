@@ -114,6 +114,32 @@ foreach ($tv in $tMap.Values) {
     Assert-True ($tv -in @('Disabled', 'Queued', 'Ready', 'Running', 'Unknown')) "Valid task state value: $tv"
 }
 
+# JSON no-BOM helper round-trip
+$tmpJson = Join-Path $env:TEMP ("tbu-json-" + [Guid]::NewGuid().ToString("N") + ".json")
+try {
+    Write-JsonFile -Path $tmpJson -Data @([PSCustomObject]@{ A = 1; B = "ok" })
+    $jb = [System.IO.File]::ReadAllBytes($tmpJson)
+    Assert-True (-not ($jb.Length -ge 3 -and $jb[0] -eq 0xEF -and $jb[1] -eq 0xBB -and $jb[2] -eq 0xBF)) "Write-JsonFile outputs UTF-8 without BOM"
+    $jr = @(Read-JsonFile $tmpJson)
+    Assert-True ($jr.Count -eq 1 -and $jr[0].A -eq 1 -and $jr[0].B -eq "ok") "Read-JsonFile round-trips cleanly"
+} finally {
+    Remove-Item $tmpJson -Force -ErrorAction SilentlyContinue
+}
+
+# HKCU optimality helper edge cases (touchpad uint32/int32 and empty string default)
+Assert-True (Test-HkcuOptimal @{ Name="TapsEnabled"; Val=1 } @{ Exists=$true; Value=4294967295 }) "Test-HkcuOptimal accepts 4294967295 for TapsEnabled"
+Assert-True (Test-HkcuOptimal @{ Name="TwoFingerTapEnabled"; Val=1 } @{ Exists=$true; Value=-1 }) "Test-HkcuOptimal accepts -1 for TwoFingerTapEnabled"
+Assert-True (Test-HkcuOptimal @{ Name="(default)"; Val="" } @{ Exists=$true; Value="" }) "Test-HkcuOptimal accepts empty string for default CLSID"
+
+# Steady-state tick telemetry latency (must not block UI thread)
+Initialize-CpuCounter
+$null = Get-LiveTelemetry -SkipSleep -SkipTopProcess
+$tickSw = [System.Diagnostics.Stopwatch]::StartNew()
+$tickTel = Get-LiveTelemetry -SkipSleep -SkipTopProcess
+$tickSw.Stop()
+Clear-TelemetryResources
+Assert-True ($tickSw.ElapsedMilliseconds -lt 600 -and $null -ne $tickTel) "Steady-state telemetry tick is fast ($($tickSw.ElapsedMilliseconds)ms < 600ms)"
+
 Write-Host "`n=== 5. Elevation staging AST test & zero-local-file irm|iex simulation ==="
 $stageCmd = @"
 `$env:THINKBOOKUTIL_HEADLESS='1'

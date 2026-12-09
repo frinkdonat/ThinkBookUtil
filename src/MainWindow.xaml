@@ -120,7 +120,7 @@
 
                 <StackPanel DockPanel.Dock="Bottom">
                     <TextBlock Text="Zero third-party drivers" FontSize="11" Foreground="#4B5563"/>
-                    <TextBlock x:Name="TxtVersion" Text="v1.0.2 | MIT License" FontSize="11" Foreground="#4B5563" Margin="0,2,0,0"/>
+                    <TextBlock x:Name="TxtVersion" Text="v1.1.0 | MIT License" FontSize="11" Foreground="#4B5563" Margin="0,2,0,0"/>
                 </StackPanel>
             </DockPanel>
         </Border>
@@ -131,13 +131,13 @@
             <Border x:Name="AdminBanner" DockPanel.Dock="Top" Background="#2A2010" BorderBrush="#92400E" BorderThickness="1" CornerRadius="8" Padding="12,8" Margin="0,0,0,10" Visibility="Collapsed">
                 <DockPanel>
                     <Button x:Name="BtnElevate" DockPanel.Dock="Right" Content="Relaunch as Admin" Background="#D97706" Foreground="#FFFFFF" BorderThickness="0" Padding="12,5" FontSize="12" FontWeight="SemiBold" Cursor="Hand"/>
-                    <TextBlock Text="Read-only preview mode - Administrator privileges are needed to apply or revert system tweaks." VerticalAlignment="Center" Foreground="#FDE68A" FontSize="12.5"/>
+                    <TextBlock Text="Read-only preview mode - Administrator privileges are needed to apply or revert system tweaks." VerticalAlignment="Center" Foreground="#FDE68A" FontSize="12.5" TextWrapping="Wrap" Margin="0,0,12,0"/>
                 </DockPanel>
             </Border>
 
             <!-- Non-Target Hardware Banner -->
             <Border x:Name="HardwareBanner" DockPanel.Dock="Top" Background="#172554" BorderBrush="#1D4ED8" BorderThickness="1" CornerRadius="8" Padding="12,8" Margin="0,0,0,10" Visibility="Collapsed">
-                <TextBlock x:Name="TxtHardwareBanner" Text="Non-ThinkPad hardware detected: AMD/ThinkPad-specific BIOS checks are safely skipped." VerticalAlignment="Center" Foreground="#BFDBFE" FontSize="12"/>
+                <TextBlock x:Name="TxtHardwareBanner" Text="Non-ThinkPad hardware detected: AMD/ThinkPad-specific BIOS checks are safely skipped." VerticalAlignment="Center" Foreground="#BFDBFE" FontSize="12" TextWrapping="Wrap"/>
             </Border>
 
             <!-- Footer Progress & Status -->
@@ -147,7 +147,7 @@
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="200"/>
                     </Grid.ColumnDefinitions>
-                    <TextBlock x:Name="TxtStatus" Text="Ready - live telemetry active." VerticalAlignment="Center" Foreground="#9CA3AF" FontSize="12"/>
+                    <TextBlock x:Name="TxtStatus" Text="Ready - live telemetry active." VerticalAlignment="Center" Foreground="#9CA3AF" FontSize="12" TextTrimming="CharacterEllipsis" Margin="0,0,12,0"/>
                     <ProgressBar x:Name="ProgressBarMain" Grid.Column="1" Height="8" Minimum="0" Maximum="100" Value="0" Background="#0F1117" Foreground="#3B82F6" BorderThickness="0"/>
                 </Grid>
             </Border>
